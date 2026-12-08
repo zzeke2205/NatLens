@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabase";
-import { router } from "expo-router";
+import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import {
   Alert,
@@ -12,7 +12,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View,
+  View
 } from "react-native";
 import AnimalScannerScreen from "../../components/AnimalScannerScreen";
 import ZooDexScreen from "../../components/ZooDexScreen";
@@ -118,6 +118,7 @@ const NAV: { label: Tab; icon: string }[] = [
 ];
 
 export default function HomeScreen() {
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>("Home");
   const [subPage, setSubPage] = useState<"scan" | "visitor" | null>(null);
   const [animal, setAnimal] = useState<Animal | null>(null);
@@ -130,6 +131,11 @@ export default function HomeScreen() {
   const [completed, setCompleted] = useState<string[]>(["m1"]);
   const [redeemed, setRedeemed] = useState<string[]>([]);
   const go = (next: Tab) => {
+    if (next === "Tasks") {
+      router.push("/missions");
+      return;
+    }
+
     setTab(next);
     setSubPage(null);
     setAnimal(null);

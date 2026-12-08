@@ -61,8 +61,46 @@ export async function discoverSpeciesFromQR(qrData: string) {
     throw insertError;
   }
 
+  // A new discovery was recorded.
+  // Now update progress for all currently active missions.
+  const missionUpdates = [];
+  const missionUpdateErrors = [];
+
+  const now = new Date().toISOString();
+
+  const { data: missions, error: missionsError } = await supabase
+    .from("missions")
+    .select("id")
+    .eq("is_active", true)
+    .or(`start_at.is.null,start_at.lte.${now}`)
+    .or(`end_at.is.null,end_at.gte.${now}`);
+
+  if (missionsError) {
+    missionUpdateErrors.push(
+      `Unable to retrieve active missions: ${missionsError.message}`,
+    );
+  } else {
+    // Process missions one at a time.
+    for (const mission of missions ?? []) {
+      const { data, error } = await supabase.rpc("complete_mission", {
+        p_mission_id: mission.id,
+      });
+
+      if (error) {
+        missionUpdateErrors.push(`Mission ${mission.id}: ${error.message}`);
+        continue;
+      }
+
+      if (data?.[0]) {
+        missionUpdates.push(data[0]);
+      }
+    }
+  }
+
   return {
     status: "discovered" as const,
     species,
+    missionUpdates,
+    missionUpdateErrors,
   };
 }
