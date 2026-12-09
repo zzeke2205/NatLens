@@ -18,8 +18,12 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="animal/[id]" />
         <Stack.Screen name="missions" />
+
+        {/* Staff Portal */}
+        <Stack.Screen name="staff/index" />
         <Stack.Screen name="staff/animals" />
         <Stack.Screen name="staff/rewards" />
+        <Stack.Screen name="staff/redemptions" />
       </Stack>
     </ThemeProvider>
   );

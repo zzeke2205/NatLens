@@ -1,15 +1,15 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 
 import { supabase } from "@/lib/supabase";
@@ -110,7 +110,20 @@ export default function LoginScreen() {
           throw error;
         }
 
-        router.replace("/(tabs)");
+        // Check whether the logged-in account is staff
+        const { data: isStaff, error: roleError } =
+          await supabase.rpc("is_staff");
+
+        if (roleError) {
+          throw roleError;
+        }
+
+        // Redirect according to account role
+        if (isStaff) {
+          router.replace("/staff/index");
+        } else {
+          router.replace("/(tabs)");
+        }
       }
     } catch (error) {
       const message =
