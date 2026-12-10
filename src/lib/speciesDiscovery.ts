@@ -50,16 +50,32 @@ export async function discoverSpeciesFromQR(qrData: string) {
     });
 
   // Handle an animal that has already been discovered.
+  // Retry cosmetic unlocks in case a previous attempt failed.
   if (insertError?.code === "23505") {
+    const { data: unlockedCosmetics, error: cosmeticError } =
+      await supabase.rpc("grant_species_cosmetics", {
+        p_species_id: species.id,
+      });
+
     return {
       status: "already_discovered" as const,
       species,
+      unlockedCosmetics: unlockedCosmetics ?? [],
+      cosmeticError: cosmeticError?.message ?? null,
     };
   }
 
   if (insertError) {
     throw insertError;
   }
+
+  // Grant cosmetics associated with the newly discovered animal.
+  const { data: unlockedCosmetics, error: cosmeticError } = await supabase.rpc(
+    "grant_species_cosmetics",
+    {
+      p_species_id: species.id,
+    },
+  );
 
   // A new discovery was recorded.
   // Now update progress for all currently active missions.
@@ -102,5 +118,7 @@ export async function discoverSpeciesFromQR(qrData: string) {
     species,
     missionUpdates,
     missionUpdateErrors,
+    unlockedCosmetics: unlockedCosmetics ?? [],
+    cosmeticError: cosmeticError?.message ?? null,
   };
 }

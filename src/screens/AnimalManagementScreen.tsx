@@ -1,16 +1,16 @@
 import { supabase } from "@/lib/supabase";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 type Species = {
@@ -206,7 +206,7 @@ export default function AnimalManagementScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Animal Management</Text>
         <Text style={styles.muted}>
-          Manage animal information displayed in ZooQuest.
+          Manage animal information displayed in NatLens.
         </Text>
 
         <TouchableOpacity style={styles.primaryButton} onPress={startNewAnimal}>

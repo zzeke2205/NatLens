@@ -1,16 +1,16 @@
 import { supabase } from "@/lib/supabase";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 type Reward = {
@@ -222,7 +222,7 @@ export default function RewardManagementScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Reward Management</Text>
         <Text style={styles.muted}>
-          Manage rewards available to ZooQuest visitors.
+          Manage rewards available to NatLens visitors.
         </Text>
 
         <TouchableOpacity style={styles.primaryButton} onPress={startNewReward}>

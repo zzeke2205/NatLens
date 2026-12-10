@@ -1,14 +1,14 @@
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 import { supabase } from "@/lib/supabase";
@@ -43,14 +43,15 @@ const managementItems = [
     icon: "🎟️",
     route: "/staff/redemptions" as const,
   },
-];
-
-const upcomingItems = [
   {
     title: "Mission Management",
     description: "Create and manage visitor missions.",
     icon: "🎯",
+    route: "/staff/missions" as const,
   },
+];
+
+const upcomingItems = [
   {
     title: "Visitor Management",
     description: "Manage visitor accounts and information.",
@@ -131,7 +132,7 @@ export default function StaffDashboardScreen() {
         {/* Header */}
         <View style={styles.header}>
           <View>
-            <Text style={styles.brand}>ZOOQUEST</Text>
+            <Text style={styles.brand}>NATLENS</Text>
             <Text style={styles.headerTitle}>Staff Dashboard</Text>
             <Text style={styles.headerSubtitle}>Manage your zoo platform.</Text>
           </View>
@@ -159,7 +160,9 @@ export default function StaffDashboardScreen() {
         {/* Available Management */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Management</Text>
-          <Text style={styles.sectionCount}>3 available</Text>
+          <Text style={styles.sectionCount}>
+            {managementItems.length} available
+          </Text>
         </View>
 
         {managementItems.map((item) => (
@@ -201,7 +204,7 @@ export default function StaffDashboardScreen() {
           </View>
         ))}
 
-        <Text style={styles.footer}>ZOOQUEST Staff Portal</Text>
+        <Text style={styles.footer}>NATLENS Staff Portal</Text>
       </ScrollView>
     </SafeAreaView>
   );

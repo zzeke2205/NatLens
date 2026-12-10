@@ -1,21 +1,20 @@
 import { supabase } from "@/lib/supabase";
-import { useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Image,
-  Pressable,
+  RefreshControl,
   SafeAreaView,
   ScrollView,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  View
+  View,
 } from "react-native";
-import AnimalScannerScreen from "../../components/AnimalScannerScreen";
-import ZooDexScreen from "../../components/ZooDexScreen";
 
 const C = {
   teal: "#34857B",
@@ -28,7 +27,7 @@ const C = {
   border: "#E5EAE8",
   green: "#52A66A",
 };
-type Tab = "Home" | "ZooDex" | "Map" | "Tasks" | "Profile";
+
 type Animal = {
   id: string;
   name: string;
@@ -37,682 +36,440 @@ type Animal = {
   habitat: string;
   fact: string;
 };
-const ANIMALS: Animal[] = [
-  {
-    id: "1",
-    name: "Malayan Tiger",
-    scientific: "Panthera tigris jacksoni",
-    image:
-      "https://images.unsplash.com/photo-1549488344-1f9b8d2bd1f3?w=700&auto=format&fit=crop&q=80",
-    habitat: "Forest habitat",
-    fact: "The Malayan tiger is native to the Malay Peninsula and plays an important role in its forest ecosystem.",
-  },
-  {
-    id: "2",
-    name: "Asian Elephant",
-    scientific: "Elephas maximus",
-    image:
-      "https://images.unsplash.com/photo-1557050543-4d5f4e07ef46?w=700&auto=format&fit=crop&q=80",
-    habitat: "Forest and grassland",
-    fact: "Asian elephants use their trunks to smell, touch, gather food, and communicate.",
-  },
-  {
-    id: "3",
-    name: "Green Turtle",
-    scientific: "Chelonia mydas",
-    image:
-      "https://images.unsplash.com/photo-1437622368342-7a3d73a34c8f?w=700&auto=format&fit=crop&q=80",
-    habitat: "Tropical and subtropical oceans",
-    fact: "Green turtles are marine reptiles that return to land to lay their eggs.",
-  },
-];
-const MISSIONS = [
-  {
-    id: "m1",
-    title: "Wildlife Starter",
-    desc: "Discover an animal in the zoo.",
-    reward: 30,
-  },
-  {
-    id: "m2",
-    title: "Big Cat Explorer",
-    desc: "Learn about a big cat species.",
-    reward: 50,
-  },
-  {
-    id: "m3",
-    title: "Curious Naturalist",
-    desc: "Read three animal fact cards.",
-    reward: 20,
-  },
-];
-const REWARDS = [
-  {
-    id: "r1",
-    title: "Zoo Sticker Pack",
-    desc: "A fun souvenir sticker pack.",
-    cost: 60,
-    emoji: "🎟️",
-  },
-  {
-    id: "r2",
-    title: "Animal Postcard",
-    desc: "A wildlife-themed postcard.",
-    cost: 100,
-    emoji: "💌",
-  },
-  {
-    id: "r3",
-    title: "Junior Explorer Badge",
-    desc: "A special explorer badge.",
-    cost: 150,
-    emoji: "🏅",
-  },
-];
-const NAV: { label: Tab; icon: string }[] = [
-  { label: "Home", icon: "⌂" },
-  { label: "ZooDex", icon: "▦" },
-  { label: "Map", icon: "⌖" },
-  { label: "Tasks", icon: "☆" },
-  { label: "Profile", icon: "○" },
-];
+
+type ActiveMission = {
+  id: string;
+  title: string;
+  description: string | null;
+  points_reward: number;
+  token_reward: number;
+  mission_type: string;
+  target_value: number;
+  progress: number;
+};
 
 export default function HomeScreen() {
   const router = useRouter();
-  const [tab, setTab] = useState<Tab>("Home");
-  const [subPage, setSubPage] = useState<"scan" | "visitor" | null>(null);
-  const [animal, setAnimal] = useState<Animal | null>(null);
+
   const [query, setQuery] = useState("");
-  const [taskSection, setTaskSection] = useState<"Missions" | "Rewards">(
-    "Missions",
+
+  const [databaseAnimals, setDatabaseAnimals] = useState<Animal[]>([]);
+  const [collectedSpeciesIds, setCollectedSpeciesIds] = useState<string[]>([]);
+  const [animalsLoading, setAnimalsLoading] = useState(true);
+  const [activeMission, setActiveMission] = useState<ActiveMission | null>(
+    null,
   );
-  const [tokens, setTokens] = useState(120);
-  const [collected, setCollected] = useState<string[]>(["1", "2"]);
-  const [completed, setCompleted] = useState<string[]>(["m1"]);
-  const [redeemed, setRedeemed] = useState<string[]>([]);
-  const go = (next: Tab) => {
-    if (next === "Tasks") {
-      router.push("/missions");
-      return;
-    }
+  const [missionLoading, setMissionLoading] = useState(true);
 
-    setTab(next);
-    setSubPage(null);
-    setAnimal(null);
-    setQuery("");
-  };
-  const handleLogout = async () => {
-    const { error } = await supabase.auth.signOut();
+  const [displayName, setDisplayName] = useState("Explorer");
+  const [tokens, setTokens] = useState(0);
+  const [collectedCount, setCollectedCount] = useState(0);
+  const [completedCount, setCompletedCount] = useState(0);
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-    if (error) {
-      Alert.alert("Logout Failed", error.message);
-      return;
-    }
-
-    router.replace("/login");
-  };
   const filtered = useMemo(
     () =>
-      ANIMALS.filter(
-        (a) =>
-          (tab !== "ZooDex" || collected.includes(a.id)) &&
-          `${a.name} ${a.scientific}`
-            .toLowerCase()
-            .includes(query.toLowerCase().trim()),
+      databaseAnimals.filter((a) =>
+        `${a.name} ${a.scientific}`
+          .toLowerCase()
+          .includes(query.toLowerCase().trim()),
       ),
-    [tab, collected, query],
+    [databaseAnimals, query],
   );
-  const addAnimal = (a: Animal) => {
-    if (collected.includes(a.id))
-      return Alert.alert(
-        "Already collected",
-        `${a.name} is already in your ZooDex.`,
-      );
-    setCollected((old) => [...old, a.id]);
-    Alert.alert(
-      "Added to ZooDex!",
-      `${a.name} has been added to your collection.`,
+
+  const continueExploringAnimals = useMemo(() => {
+    const lockedAnimals = filtered.filter(
+      (animal) => !collectedSpeciesIds.includes(animal.id),
     );
-  };
-  const finishMission = (id: string, reward: number, title: string) => {
-    if (completed.includes(id))
-      return Alert.alert(
-        "Mission completed",
-        `You have already completed ${title}.`,
-      );
-    setCompleted((old) => [...old, id]);
-    setTokens((old) => old + reward);
-    Alert.alert("Mission completed!", `You earned ${reward} tokens.`);
-  };
-  const redeemReward = (id: string, cost: number, title: string) => {
-    if (redeemed.includes(id))
-      return Alert.alert(
-        "Already redeemed",
-        "You have already redeemed this demo reward.",
-      );
-    if (tokens < cost)
-      return Alert.alert(
-        "Not enough tokens",
-        `You need ${cost - tokens} more tokens.`,
-      );
-    setTokens((old) => old - cost);
-    setRedeemed((old) => [...old, id]);
-    Alert.alert(
-      "Reward redeemed!",
-      `${title} has been added to your demo redemption history.`,
+
+    const discoveredAnimals = filtered.filter((animal) =>
+      collectedSpeciesIds.includes(animal.id),
     );
+
+    return [...lockedAnimals, ...discoveredAnimals].slice(0, 5);
+  }, [filtered, collectedSpeciesIds]);
+
+  // Load homepage profile statistics.
+  const loadHomepageData = useCallback(async () => {
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError) throw userError;
+      if (!user) return;
+
+      const now = new Date().toISOString();
+
+      const [
+        profileResult,
+        collectionResult,
+        missionResult,
+        activeMissionsResult,
+        userMissionsResult,
+      ] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("display_name, token_balance")
+          .eq("id", user.id)
+          .single(),
+
+        supabase
+          .from("user_species_collection")
+          .select("species_id", { count: "exact", head: true })
+          .eq("user_id", user.id),
+
+        supabase
+          .from("user_missions")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", user.id)
+          .eq("is_completed", true),
+
+        supabase
+          .from("missions")
+          .select(
+            "id, title, description, points_reward, token_reward, mission_type, target_value",
+          )
+          .eq("is_active", true)
+          .or(`start_at.is.null,start_at.lte.${now}`)
+          .or(`end_at.is.null,end_at.gte.${now}`)
+          .order("created_at", { ascending: true }),
+
+        supabase
+          .from("user_missions")
+          .select("mission_id, progress, is_completed")
+          .eq("user_id", user.id),
+      ]);
+
+      if (profileResult.error) throw profileResult.error;
+      if (collectionResult.error) throw collectionResult.error;
+      if (missionResult.error) throw missionResult.error;
+      if (activeMissionsResult.error) throw activeMissionsResult.error;
+      if (userMissionsResult.error) throw userMissionsResult.error;
+
+      setDisplayName(profileResult.data.display_name || "Explorer");
+      setTokens(profileResult.data.token_balance ?? 0);
+      setCollectedCount(collectionResult.count ?? 0);
+      setCompletedCount(missionResult.count ?? 0);
+
+      const userMissionMap = new Map(
+        (userMissionsResult.data ?? []).map((item) => [item.mission_id, item]),
+      );
+
+      const availableMissions = (activeMissionsResult.data ?? []).filter(
+        (mission) => !userMissionMap.get(mission.id)?.is_completed,
+      );
+
+      availableMissions.sort((a, b) => {
+        const progressA = userMissionMap.get(a.id)?.progress ?? 0;
+        const progressB = userMissionMap.get(b.id)?.progress ?? 0;
+
+        return Number(progressB > 0) - Number(progressA > 0);
+      });
+
+      const selectedMission = availableMissions[0];
+
+      if (selectedMission) {
+        setActiveMission({
+          ...selectedMission,
+          progress: userMissionMap.get(selectedMission.id)?.progress ?? 0,
+        });
+      } else {
+        setActiveMission(null);
+      }
+    } catch (error) {
+      console.error("Homepage data loading error:", error);
+    } finally {
+      setStatsLoading(false);
+      setMissionLoading(false);
+    }
+  }, []);
+
+  // Refresh homepage when the screen becomes active.
+  useFocusEffect(
+    useCallback(() => {
+      loadHomepageData();
+    }, [loadHomepageData]),
+  );
+
+  // Pull down to refresh homepage data.
+  const handleRefresh = async () => {
+    setRefreshing(true);
+
+    try {
+      await Promise.all([loadHomepageData(), loadAnimals()]);
+    } finally {
+      setRefreshing(false);
+    }
   };
+
+  // Load published animals and the current user's ZooDex collection.
+  const loadAnimals = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from("species")
+        .select(
+          "id, common_name, scientific_name, cover_image_url, habitat, description",
+        )
+        .eq("is_published", true)
+        .order("common_name");
+
+      if (error) throw error;
+
+      const formattedAnimals: Animal[] = (data ?? []).map((item) => ({
+        id: item.id,
+        name: item.common_name,
+        scientific: item.scientific_name ?? "",
+        image: item.cover_image_url ?? "",
+        habitat: item.habitat ?? "Habitat information unavailable",
+        fact: item.description ?? "No animal information available yet.",
+      }));
+
+      setDatabaseAnimals(formattedAnimals);
+
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError) throw userError;
+
+      if (user) {
+        const { data: collection, error: collectionError } = await supabase
+          .from("user_species_collection")
+          .select("species_id")
+          .eq("user_id", user.id);
+
+        if (collectionError) throw collectionError;
+
+        setCollectedSpeciesIds(
+          (collection ?? []).map((item) => item.species_id),
+        );
+      }
+    } catch (error) {
+      console.error("Animal loading error:", error);
+    } finally {
+      setAnimalsLoading(false);
+    }
+  }, []);
+
+  // Load animals when the homepage first mounts.
+  useEffect(() => {
+    loadAnimals();
+  }, [loadAnimals]);
 
   return (
     <SafeAreaView style={s.safe}>
-      <StatusBar barStyle="light-content" backgroundColor={C.teal} />
-      {animal ? (
-        <ScrollView
-          style={s.page}
-          contentContainerStyle={{ paddingBottom: 28 }}
-        >
-          <Image
-            source={{ uri: animal.image }}
-            style={s.detailImage}
-            resizeMode="cover"
-          />
-          <View style={s.pad}>
-            <Text style={s.eyebrow}>MEET THE WILDLIFE</Text>
-            <Text style={s.detailTitle}>{animal.name}</Text>
-            <Text style={s.scientific}>{animal.scientific}</Text>
-            <Text style={s.chip}>🌿 {animal.habitat}</Text>
-            <Text style={s.sectionTitle}>Did you know?</Text>
-            <Text style={s.body}>{animal.fact}</Text>
-            <TouchableOpacity
-              style={[
-                s.primaryBtn,
-                collected.includes(animal.id) && s.disabled,
-              ]}
-              onPress={() => addAnimal(animal)}
-            >
-              <Text
-                style={[
-                  s.primaryBtnText,
-                  collected.includes(animal.id) && s.disabledText,
-                ]}
-              >
-                {collected.includes(animal.id)
-                  ? "✓ Added to your ZooDex"
-                  : "＋ Add to my ZooDex"}
-              </Text>
-            </TouchableOpacity>
-            <Text style={s.note}>
-              Sample animal information for the UI prototype.
-            </Text>
-          </View>
-        </ScrollView>
-      ) : subPage === "scan" ? (
-        <AnimalScannerScreen
-          onBack={() => setSubPage(null)}
-          onOpenZooDex={() => {
-            setSubPage(null);
-            setTab("ZooDex");
-          }}
-        />
-      ) : subPage === "visitor" ? (
-        <ScrollView
-          style={s.page}
-          contentContainerStyle={{ paddingBottom: 30 }}
-        >
-          <View style={s.subHeader}>
-            <TouchableOpacity
-              onPress={() => setSubPage(null)}
-              style={s.backCircle}
-            >
-              <Text style={s.backCircleText}>‹</Text>
-            </TouchableOpacity>
-            <View style={{ flex: 1 }}>
-              <Text style={s.eyebrow}>PLAN YOUR VISIT</Text>
-              <Text style={s.subTitle}>Visitor Information</Text>
-            </View>
-          </View>
-          <View style={[s.pad, { paddingTop: 0 }]}>
-            <View style={s.visitorHero}>
-              <Text style={{ fontSize: 34 }}>🌿</Text>
-              <Text style={s.cardTitle}>Make the most of your visit</Text>
-              <Text style={s.body}>
-                Check essential details before exploring the zoo.
-              </Text>
-            </View>
-            <Text style={s.sectionTitle}>Essential information</Text>
-            <InfoRow
-              icon="📍"
-              title="Address"
-              value="Zoo address to be added"
-            />
-            <InfoRow
-              icon="🕘"
-              title="Opening hours"
-              value="Opening and closing times to be confirmed"
-            />
-            <InfoRow
-              icon="📞"
-              title="Phone"
-              value="Zoo phone number to be added"
-            />
-            <InfoRow
-              icon="✉️"
-              title="Email"
-              value="Zoo email address to be added"
-            />
-            <InfoRow
-              icon="🎟️"
-              title="Admission"
-              value="Ticket prices and entry details to be added"
-            />
-            <InfoRow
-              icon="🚻"
-              title="Facilities"
-              value="Toilets, prayer room, food outlets and accessible facilities to be confirmed"
-            />
-            <InfoRow
-              icon="♿"
-              title="Accessibility"
-              value="Accessibility information to be added"
-            />
-            <Text style={s.sectionTitle}>Visitor tips</Text>
-            <View style={s.tip}>
-              <Text style={s.cardTitle}>🌤️ Plan ahead</Text>
-              <Text style={s.body}>
-                Check weather conditions and official zoo updates before
-                travelling.
-              </Text>
-            </View>
-            <View style={s.tip}>
-              <Text style={s.cardTitle}>🐾 Respect the animals</Text>
-              <Text style={s.body}>
-                Follow enclosure signs and never feed animals unless permitted.
-              </Text>
-            </View>
-            <Text style={s.note}>
-              These details are placeholders. Replace them with verified
-              information for your selected zoo.
-            </Text>
-          </View>
-        </ScrollView>
-      ) : (
-        <>
-          <ScrollView
-            style={s.page}
-            contentContainerStyle={s.content}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            {tab === "Home" && (
-              <>
-                <View style={s.hero}>
-                  <View style={s.header}>
-                    <View>
-                      <Text style={s.greeting}>Welcome back,</Text>
-                      <Text style={s.name}>Haziq! 👋</Text>
-                    </View>
-                    <View style={s.headerBtns}>
-                      <TouchableOpacity
-                        style={s.iconBtn}
-                        onPress={() =>
-                          Alert.alert("Notifications", "You are all caught up!")
-                        }
-                      >
-                        <Text style={{ fontSize: 21, color: C.white }}>♧</Text>
-                        <View style={s.badge}>
-                          <Text style={s.badgeText}>3</Text>
-                        </View>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={s.avatar}
-                        onPress={() => go("Profile")}
-                      >
-                        <Text style={{ fontSize: 21 }}>👤</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                  <View style={s.stats}>
-                    <Stat label="Tokens" value={`${tokens}`} coin />
-                    <Stat
-                      label="Collected"
-                      value={`${collected.length}/${ANIMALS.length}`}
-                    />
-                    <Stat label="Missions" value={`${completed.length} done`} />
-                  </View>
-                </View>
-                <Search
-                  value={query}
-                  onChange={setQuery}
-                  placeholder="Search animals..."
-                  floating
-                />
-                <TouchableOpacity
-                  style={s.scanCard}
-                  onPress={() => setSubPage("scan")}
-                  activeOpacity={0.85}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.scanOverline}>DISCOVER ANIMALS</Text>
-                    <Text style={s.scanTitle}>SCAN ANIMAL</Text>
-                    <Text style={s.scanSub}>QR Code or AI Recognition</Text>
-                  </View>
-                  <View style={s.cameraCircle}>
-                    <Text style={{ fontSize: 25 }}>📷</Text>
-                  </View>
-                </TouchableOpacity>
-                <TouchableOpacity style={s.mapCard} onPress={() => go("Map")}>
-                  <View style={s.mapIcon}>
-                    <Text style={{ fontSize: 22 }}>🗺️</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.cardTitle}>Explore the Zoo Map</Text>
-                    <Text style={s.muted}>
-                      Find animal habitats and facilities
-                    </Text>
-                  </View>
-                  <Text style={s.arrow}>›</Text>
-                </TouchableOpacity>
-                <Section
-                  title="Continue Exploring"
-                  action="See all"
-                  onAction={() => go("ZooDex")}
-                />
-                {filtered.length ? (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={s.carousel}
-                  >
-                    {filtered.map((a) => (
-                      <AnimalCard
-                        key={a.id}
-                        animal={a}
-                        onPress={() => setAnimal(a)}
-                        collected={collected.includes(a.id)}
-                      />
-                    ))}
-                  </ScrollView>
-                ) : (
-                  <Empty text="No animals match your search. Try another name." />
-                )}
-                <Section
-                  title="Active Missions"
-                  action="View tasks"
-                  onAction={() => go("Tasks")}
-                />
-                <TouchableOpacity
-                  style={s.missionPreview}
-                  onPress={() => go("Tasks")}
-                >
-                  <Text style={{ fontSize: 26 }}>🧭</Text>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.cardTitle}>Big Cat Explorer</Text>
-                    <Text style={s.muted}>
-                      Learn about a big cat and earn tokens.
-                    </Text>
-                  </View>
-                  <Text style={s.reward}>+50 z</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={s.infoBanner}
-                  onPress={() => setSubPage("visitor")}
-                >
-                  <Text style={{ fontSize: 23 }}>ℹ️</Text>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.cardTitle}>Plan your visit</Text>
-                    <Text style={s.muted}>
-                      Opening hours, contact details and visitor tips
-                    </Text>
-                  </View>
-                  <Text style={s.arrow}>›</Text>
-                </TouchableOpacity>
-              </>
-            )}
-            {tab === "ZooDex" && <ZooDexScreen />}
-            {tab === "Map" && (
-              <View style={s.pad}>
-                <Heading
-                  title="Zoo Map"
-                  subtitle="Explore the zoo and find your next discovery."
-                />
-                <View style={s.mapPlaceholder}>
-                  <Text style={{ fontSize: 38 }}>🗺️</Text>
-                  <Text style={s.cardTitle}>Your zoo map will appear here</Text>
-                  <Text style={s.bodyCenter}>
-                    This demo uses sample locations. An interactive map can be
-                    connected later.
-                  </Text>
-                  <Text style={[s.pin, { top: 18, left: 20 }]}>🐅</Text>
-                  <Text style={[s.pin, { bottom: 18, right: 28 }]}>🐘</Text>
-                  <Text style={[s.pin, { top: 28, right: 40 }]}>🐢</Text>
-                </View>
-                <Text style={s.sectionTitle}>Animal habitats</Text>
-                {ANIMALS.map((a, i) => (
-                  <TouchableOpacity
-                    key={a.id}
-                    style={s.locationRow}
-                    onPress={() => setAnimal(a)}
-                  >
-                    <View style={s.number}>
-                      <Text style={s.reward}>{i + 1}</Text>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.cardTitle}>{a.name}</Text>
-                      <Text style={s.muted}>{a.habitat} · Sample location</Text>
-                    </View>
-                    <Text style={s.arrow}>›</Text>
-                  </TouchableOpacity>
-                ))}
-                <Text style={s.note}>
-                  Map locations are placeholders, not verified zoo directions.
-                </Text>
-              </View>
-            )}
-            {tab === "Tasks" && (
-              <View style={s.pad}>
-                <Heading
-                  title="Tasks & Rewards"
-                  subtitle="Complete missions, earn tokens, and redeem rewards."
-                />
-                <View style={s.balance}>
-                  <View>
-                    <Text style={s.balanceLabel}>YOUR TOKEN BALANCE</Text>
-                    <Text style={s.balanceValue}>🟠 {tokens} tokens</Text>
-                  </View>
-                  <Text style={{ fontSize: 30 }}>🎁</Text>
-                </View>
-                <View style={s.segment}>
-                  {(["Missions", "Rewards"] as const).map((section) => (
-                    <TouchableOpacity
-                      key={section}
-                      style={[
-                        s.segmentBtn,
-                        taskSection === section && s.segmentActive,
-                      ]}
-                      onPress={() => setTaskSection(section)}
-                    >
-                      <Text
-                        style={[
-                          s.segmentText,
-                          taskSection === section && s.segmentTextActive,
-                        ]}
-                      >
-                        {section}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-                {taskSection === "Missions"
-                  ? MISSIONS.map((m) => {
-                      const done = completed.includes(m.id);
-                      return (
-                        <View key={m.id} style={s.taskCard}>
-                          <Text style={{ fontSize: 25 }}>🧭</Text>
-                          <View style={{ flex: 1 }}>
-                            <Text style={s.cardTitle}>{m.title}</Text>
-                            <Text style={s.muted}>{m.desc}</Text>
-                            <Text style={s.reward}>
-                              Reward: +{m.reward} tokens
-                            </Text>
-                            <TouchableOpacity
-                              style={[s.smallBtn, done && s.disabled]}
-                              onPress={() =>
-                                finishMission(m.id, m.reward, m.title)
-                              }
-                            >
-                              <Text
-                                style={[s.smallBtnText, done && s.disabledText]}
-                              >
-                                {done ? "Completed ✓" : "Complete demo mission"}
-                              </Text>
-                            </TouchableOpacity>
-                          </View>
-                        </View>
-                      );
-                    })
-                  : REWARDS.map((r) => {
-                      const done = redeemed.includes(r.id);
-                      const enough = tokens >= r.cost;
-                      return (
-                        <View key={r.id} style={s.taskCard}>
-                          <Text style={{ fontSize: 28 }}>{r.emoji}</Text>
-                          <View style={{ flex: 1 }}>
-                            <Text style={s.cardTitle}>{r.title}</Text>
-                            <Text style={s.muted}>{r.desc}</Text>
-                            <Text style={s.reward}>Cost: {r.cost} tokens</Text>
-                            <TouchableOpacity
-                              style={[
-                                s.smallBtn,
-                                (done || !enough) && s.disabled,
-                              ]}
-                              onPress={() =>
-                                redeemReward(r.id, r.cost, r.title)
-                              }
-                            >
-                              <Text
-                                style={[
-                                  s.smallBtnText,
-                                  (done || !enough) && s.disabledText,
-                                ]}
-                              >
-                                {done
-                                  ? "Redeemed ✓"
-                                  : enough
-                                    ? "Redeem reward"
-                                    : "Not enough tokens"}
-                              </Text>
-                            </TouchableOpacity>
-                          </View>
-                        </View>
-                      );
-                    })}
-                <Text style={s.note}>
-                  Demo only: progress and tokens remain in screen state for this
-                  session.
-                </Text>
-              </View>
-            )}
-            {tab === "Profile" && (
-              <View style={s.pad}>
-                <Heading
-                  title="Your Profile"
-                  subtitle="Keep track of your NatLens journey."
-                />
-                <View style={s.profileCard}>
-                  <View style={s.profileAvatar}>
-                    <Text style={{ fontSize: 38 }}>👤</Text>
-                  </View>
-                  <Text style={s.detailTitle}>Wildlife Explorer</Text>
-                  <Text style={s.muted}>Citizen explorer · Demo profile</Text>
-                  <View style={s.profileStats}>
-                    <StatSmall
-                      value={`${collected.length}`}
-                      label="Collected"
-                    />
-                    <StatSmall value={`${completed.length}`} label="Missions" />
-                    <StatSmall value={`${tokens}`} label="Tokens" />
-                  </View>
-                </View>
-                <Text style={s.sectionTitle}>Quick links</Text>
-                <MenuRow
-                  icon="📖"
-                  title="My ZooDex"
-                  desc="View your collected animals"
-                  onPress={() => go("ZooDex")}
-                />
-                <MenuRow
-                  icon="ℹ️"
-                  title="Visitor Information"
-                  desc="Address, hours, contact and facilities"
-                  onPress={() => setSubPage("visitor")}
-                />
-                <MenuRow
-                  icon="🔔"
-                  title="Notifications"
-                  desc="View your latest updates"
-                  onPress={() =>
-                    Alert.alert("Notifications", "You are all caught up!")
-                  }
-                />
-                <MenuRow
-                  icon="⚙️"
-                  title="Settings"
-                  desc="Settings will be added later"
-                  onPress={() =>
-                    Alert.alert(
-                      "Settings",
-                      "Settings are planned for a future version.",
-                    )
-                  }
-                />
+      <StatusBar style="light" />
 
-                <Pressable
-                  style={{
-                    backgroundColor: "#FFF0ED",
-                    borderRadius: 12,
-                    paddingVertical: 15,
-                    alignItems: "center",
-                    marginTop: 24,
-                    marginBottom: 20,
-                  }}
-                  onPress={handleLogout}
-                >
-                  <Text
-                    style={{
-                      color: "#E6533D",
-                      fontSize: 15,
-                      fontWeight: "700",
-                    }}
-                  >
-                    Log Out
-                  </Text>
-                </Pressable>
-              </View>
-            )}
-          </ScrollView>
-          <View style={s.nav}>
-            {NAV.map((item) => {
-              const active = tab === item.label;
-              return (
-                <TouchableOpacity
-                  key={item.label}
-                  style={s.navItem}
-                  onPress={() => go(item.label)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open ${item.label}`}
-                >
-                  <Text style={[s.navIcon, active && s.navIconActive]}>
-                    {item.icon}
-                  </Text>
-                  <Text style={[s.navLabel, active && s.navLabelActive]}>
-                    {item.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+      <ScrollView
+        style={s.page}
+        contentContainerStyle={s.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={C.teal}
+          />
+        }
+      >
+        <View style={s.hero}>
+          <View style={s.header}>
+            <View>
+              <Text style={s.greeting}>Welcome back,</Text>
+              <Text style={s.name}>{displayName}! 👋</Text>
+            </View>
+
+            <View style={s.headerBtns}>
+              <TouchableOpacity
+                style={s.iconBtn}
+                onPress={() =>
+                  Alert.alert("Notifications", "You are all caught up!")
+                }
+              >
+                <Text style={{ fontSize: 21, color: C.white }}>♧</Text>
+                <View style={s.badge}>
+                  <Text style={s.badgeText}>3</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={s.avatar}
+                onPress={() => router.push("/profile")}
+              >
+                <Text style={{ fontSize: 21 }}>👤</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </>
-      )}
+
+          <View style={s.stats}>
+            <Stat
+              label="Tokens"
+              value={statsLoading ? "..." : `${tokens}`}
+              coin
+            />
+            <Stat
+              label="Collected"
+              value={statsLoading ? "..." : `${collectedCount}`}
+            />
+            <Stat
+              label="Missions"
+              value={statsLoading ? "..." : `${completedCount} done`}
+            />
+          </View>
+        </View>
+
+        <Search
+          value={query}
+          onChange={setQuery}
+          placeholder="Search animals..."
+          floating
+        />
+
+        <TouchableOpacity
+          style={s.scanCard}
+          onPress={() => router.push("/scanner")}
+          activeOpacity={0.85}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={s.scanOverline}>DISCOVER ANIMALS</Text>
+            <Text style={s.scanTitle}>SCAN ANIMAL</Text>
+            <Text style={s.scanSub}>QR Code or AI Recognition</Text>
+          </View>
+
+          <View style={s.cameraCircle}>
+            <Text style={{ fontSize: 25 }}>📷</Text>
+          </View>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={s.mapCard} onPress={() => router.push("/map")}>
+          <View style={s.mapIcon}>
+            <Text style={{ fontSize: 22 }}>🗺️</Text>
+          </View>
+
+          <View style={{ flex: 1 }}>
+            <Text style={s.cardTitle}>Explore the Zoo Map</Text>
+            <Text style={s.muted}>Find animal habitats and facilities</Text>
+          </View>
+
+          <Text style={s.arrow}>›</Text>
+        </TouchableOpacity>
+
+        <Section
+          title="Continue Exploring"
+          action="See all"
+          onAction={() => router.push("/zoodex")}
+        />
+
+        {animalsLoading ? (
+          <Empty text="Loading animals..." />
+        ) : continueExploringAnimals.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={s.carousel}
+          >
+            {continueExploringAnimals.map((a) => (
+              <AnimalCard
+                key={a.id}
+                animal={a}
+                onPress={() => {
+                  if (collectedSpeciesIds.includes(a.id)) {
+                    router.push({
+                      pathname: "/animal/[id]",
+                      params: { id: a.id },
+                    });
+                  } else {
+                    Alert.alert(
+                      "Animal Locked",
+                      "Discover this animal by scanning its QR code or using the animal scanner.",
+                      [{ text: "Got it" }],
+                    );
+                  }
+                }}
+                collected={collectedSpeciesIds.includes(a.id)}
+              />
+            ))}
+          </ScrollView>
+        ) : (
+          <View style={s.emptySection}>
+            <Empty
+              text={
+                databaseAnimals.length === 0
+                  ? "No published animals are available yet."
+                  : "No animals match your search. Try another name."
+              }
+            />
+          </View>
+        )}
+
+        <Section
+          title="Active Missions"
+          action="View tasks"
+          onAction={() => router.push("/missions")}
+        />
+
+        {missionLoading ? (
+          <Empty text="Loading active mission..." />
+        ) : activeMission ? (
+          <TouchableOpacity
+            style={s.missionPreview}
+            onPress={() => router.push("/missions")}
+            activeOpacity={0.85}
+          >
+            <View style={s.missionIcon}>
+              <Text style={{ fontSize: 25 }}>🧭</Text>
+            </View>
+
+            <View style={{ flex: 1 }}>
+              <Text style={s.cardTitle}>{activeMission.title}</Text>
+
+              <Text style={s.muted} numberOfLines={2}>
+                {activeMission.description ||
+                  "Complete this mission to earn rewards."}
+              </Text>
+
+              <View style={s.missionProgressTrack}>
+                <View
+                  style={[
+                    s.missionProgressFill,
+                    {
+                      width: `${
+                        activeMission.target_value > 0
+                          ? Math.min(
+                              100,
+                              (activeMission.progress /
+                                activeMission.target_value) *
+                                100,
+                            )
+                          : 0
+                      }%`,
+                    },
+                  ]}
+                />
+              </View>
+
+              <Text style={s.missionProgressText}>
+                {Math.min(activeMission.progress, activeMission.target_value)} /{" "}
+                {activeMission.target_value} completed
+              </Text>
+
+              <Text style={s.reward}>
+                +{activeMission.token_reward} tokens
+                {" · "}+{activeMission.points_reward} points
+              </Text>
+            </View>
+          </TouchableOpacity>
+        ) : (
+          <View style={s.emptySection}>
+            <Empty text="No active missions available right now. Check back later!" />
+          </View>
+        )}
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -725,6 +482,7 @@ function Heading({ title, subtitle }: { title: string; subtitle: string }) {
     </View>
   );
 }
+
 function Section({
   title,
   action,
@@ -743,6 +501,7 @@ function Section({
     </View>
   );
 }
+
 function Search({
   value,
   onChange,
@@ -757,6 +516,7 @@ function Search({
   return (
     <View style={[s.search, floating && s.floatingSearch]}>
       <Text style={s.searchIcon}>⌕</Text>
+
       <TextInput
         style={s.searchInput}
         value={value}
@@ -765,6 +525,7 @@ function Search({
         placeholderTextColor="#A0AAB2"
         returnKeyType="search"
       />
+
       {!!value && (
         <TouchableOpacity onPress={() => onChange("")}>
           <Text style={s.clear}>×</Text>
@@ -773,6 +534,7 @@ function Search({
     </View>
   );
 }
+
 function Stat({
   label,
   value,
@@ -785,6 +547,7 @@ function Stat({
   return (
     <View style={s.stat}>
       <Text style={s.statLabel}>{label}</Text>
+
       <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
         {coin && <Text style={{ color: C.orange }}>●</Text>}
         <Text style={s.statValue}>{value}</Text>
@@ -792,14 +555,7 @@ function Stat({
     </View>
   );
 }
-function StatSmall({ value, label }: { value: string; label: string }) {
-  return (
-    <View style={{ alignItems: "center" }}>
-      <Text style={s.statSmallValue}>{value}</Text>
-      <Text style={s.muted}>{label}</Text>
-    </View>
-  );
-}
+
 function AnimalCard({
   animal,
   onPress,
@@ -815,22 +571,54 @@ function AnimalCard({
       onPress={onPress}
       activeOpacity={0.82}
     >
-      <Image
-        source={{ uri: animal.image }}
-        style={s.animalImage}
-        resizeMode="cover"
-      />
+      <View style={s.animalImageContainer}>
+        {animal.image ? (
+          <Image
+            source={{ uri: animal.image }}
+            style={[s.animalImage, !collected && s.lockedAnimalImage]}
+            resizeMode="cover"
+          />
+        ) : (
+          <View
+            style={[
+              s.animalImage,
+              !collected && s.lockedAnimalImage,
+              { alignItems: "center", justifyContent: "center" },
+            ]}
+          >
+            <Text style={{ fontSize: 35 }}>🐾</Text>
+          </View>
+        )}
+
+        {!collected && (
+          <View style={s.animalLockOverlay}>
+            <Ionicons name="lock-closed" size={25} color={C.white} />
+          </View>
+        )}
+
+        {collected && (
+          <View style={s.animalCollectedBadge}>
+            <Text style={{ color: C.white, fontSize: 12 }}>✓</Text>
+          </View>
+        )}
+      </View>
+
       <View style={s.animalInfo}>
         <Text style={s.animalName} numberOfLines={1}>
-          {animal.name}
+          {collected ? animal.name : "Unknown Animal"}
         </Text>
-        <Text style={[s.animalBadge, { color: collected ? C.green : C.teal }]}>
-          {collected ? "✓ In ZooDex" : "View details"}
+
+        <Text
+          style={[s.animalBadge, { color: collected ? C.green : C.muted }]}
+          numberOfLines={1}
+        >
+          {collected ? "✓ In ZooDex" : "🔒 Scan to unlock"}
         </Text>
       </View>
     </TouchableOpacity>
   );
 }
+
 function Empty({ text }: { text: string }) {
   return (
     <View style={s.empty}>
@@ -839,30 +627,7 @@ function Empty({ text }: { text: string }) {
     </View>
   );
 }
-function MenuRow({
-  icon,
-  title,
-  desc,
-  onPress,
-}: {
-  icon: string;
-  title: string;
-  desc: string;
-  onPress: () => void;
-}) {
-  return (
-    <TouchableOpacity style={s.menuRow} onPress={onPress} activeOpacity={0.8}>
-      <View style={s.menuIcon}>
-        <Text style={{ fontSize: 21 }}>{icon}</Text>
-      </View>
-      <View style={{ flex: 1 }}>
-        <Text style={s.cardTitle}>{title}</Text>
-        <Text style={s.muted}>{desc}</Text>
-      </View>
-      <Text style={s.arrow}>›</Text>
-    </TouchableOpacity>
-  );
-}
+
 function InfoRow({
   icon,
   title,
@@ -877,6 +642,7 @@ function InfoRow({
       <View style={s.menuIcon}>
         <Text style={{ fontSize: 20 }}>{icon}</Text>
       </View>
+
       <View style={{ flex: 1 }}>
         <Text style={s.cardTitle}>{title}</Text>
         <Text style={s.muted}>{value}</Text>
@@ -890,6 +656,7 @@ const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
   content: { paddingBottom: 22 },
   pad: { paddingHorizontal: 22, paddingTop: 24, paddingBottom: 28 },
+
   hero: {
     backgroundColor: C.teal,
     paddingTop: 20,
@@ -935,6 +702,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+
   stats: { flexDirection: "row", gap: 9 },
   stat: {
     flex: 1,
@@ -950,6 +718,7 @@ const s = StyleSheet.create({
     marginBottom: 5,
   },
   statValue: { color: C.white, fontSize: 18, fontWeight: "900" },
+
   search: {
     flexDirection: "row",
     alignItems: "center",
@@ -973,6 +742,7 @@ const s = StyleSheet.create({
   searchIcon: { color: "#A0AAB2", fontSize: 25, marginRight: 10 },
   searchInput: { flex: 1, color: C.text, fontSize: 14 },
   clear: { color: C.muted, fontSize: 23, paddingHorizontal: 4 },
+
   scanCard: {
     backgroundColor: C.orange,
     borderRadius: 25,
@@ -1006,6 +776,7 @@ const s = StyleSheet.create({
     justifyContent: "center",
     marginLeft: 8,
   },
+
   mapCard: {
     backgroundColor: C.pale,
     borderRadius: 20,
@@ -1026,6 +797,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+
   cardTitle: {
     color: C.text,
     fontSize: 14,
@@ -1034,6 +806,7 @@ const s = StyleSheet.create({
   },
   muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
   arrow: { color: C.teal, fontSize: 28, fontWeight: "300" },
+
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1048,6 +821,7 @@ const s = StyleSheet.create({
     marginBottom: 13,
   },
   link: { color: C.teal, fontSize: 13, fontWeight: "800" },
+
   carousel: { paddingHorizontal: 24, gap: 14, paddingBottom: 5 },
   animalCard: {
     width: 155,
@@ -1058,7 +832,11 @@ const s = StyleSheet.create({
     borderColor: C.border,
     marginBottom: 5,
   },
-  animalImage: { width: "100%", height: 120, backgroundColor: "#EAEAEA" },
+  animalImage: {
+    width: "100%",
+    height: 120,
+    backgroundColor: "#EAEAEA",
+  },
   animalInfo: { padding: 11, alignItems: "center" },
   animalName: {
     color: C.text,
@@ -1067,6 +845,7 @@ const s = StyleSheet.create({
     marginBottom: 7,
   },
   animalBadge: { fontSize: 11, fontWeight: "800" },
+
   missionPreview: {
     marginHorizontal: 24,
     marginBottom: 20,
@@ -1079,7 +858,12 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
-  reward: { color: C.teal, fontSize: 12, fontWeight: "900", marginTop: 7 },
+  reward: {
+    color: C.teal,
+    fontSize: 12,
+    fontWeight: "900",
+    marginTop: 7,
+  },
   infoBanner: {
     marginHorizontal: 24,
     marginBottom: 20,
@@ -1090,6 +874,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
+
   nav: {
     flexDirection: "row",
     backgroundColor: C.white,
@@ -1111,6 +896,7 @@ const s = StyleSheet.create({
   navIconActive: { color: C.teal },
   navLabel: { color: "#A0AAB2", fontSize: 10, fontWeight: "600" },
   navLabelActive: { color: C.teal, fontWeight: "900" },
+
   pageTitle: {
     color: C.text,
     fontSize: 28,
@@ -1118,28 +904,7 @@ const s = StyleSheet.create({
     marginBottom: 6,
   },
   pageSubtitle: { color: C.muted, fontSize: 13, lineHeight: 20 },
-  progressCard: {
-    backgroundColor: C.white,
-    padding: 16,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: C.border,
-    marginBottom: 20,
-  },
-  track: {
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: "#E8EFEC",
-    overflow: "hidden",
-    marginTop: 12,
-  },
-  fill: { height: "100%", backgroundColor: C.teal },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    gap: 12,
-  },
+
   empty: {
     alignItems: "center",
     gap: 10,
@@ -1154,6 +919,7 @@ const s = StyleSheet.create({
     textAlign: "center",
     marginTop: 8,
   },
+
   mapPlaceholder: {
     height: 235,
     backgroundColor: "#E5F0E9",
@@ -1193,53 +959,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  balance: {
-    backgroundColor: C.teal,
-    borderRadius: 19,
-    padding: 18,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 19,
-  },
-  balanceLabel: {
-    color: "rgba(255,255,255,0.8)",
-    fontSize: 10,
-    fontWeight: "900",
-    letterSpacing: 1,
-  },
-  balanceValue: {
-    color: C.white,
-    fontSize: 22,
-    fontWeight: "900",
-    marginTop: 6,
-  },
-  segment: {
-    flexDirection: "row",
-    backgroundColor: "#E9EFEC",
-    borderRadius: 13,
-    padding: 4,
-    marginBottom: 22,
-  },
-  segmentBtn: {
-    flex: 1,
-    borderRadius: 10,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  segmentActive: { backgroundColor: C.white, elevation: 2 },
-  segmentText: { color: C.muted, fontSize: 14, fontWeight: "700" },
-  segmentTextActive: { color: C.teal },
-  taskCard: {
-    backgroundColor: C.white,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: C.border,
-    padding: 14,
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 12,
-  },
+
   smallBtn: {
     backgroundColor: C.teal,
     paddingHorizontal: 11,
@@ -1251,6 +971,7 @@ const s = StyleSheet.create({
   smallBtnText: { color: C.white, fontSize: 11, fontWeight: "900" },
   disabled: { backgroundColor: "#E9EEEB" },
   disabledText: { color: "#718076" },
+
   note: {
     color: "#79663A",
     backgroundColor: "#FFF8E8",
@@ -1263,50 +984,7 @@ const s = StyleSheet.create({
     marginTop: 13,
     marginBottom: 8,
   },
-  profileCard: {
-    backgroundColor: C.white,
-    borderRadius: 21,
-    padding: 20,
-    alignItems: "center",
-    marginBottom: 25,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  profileAvatar: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    backgroundColor: "#F5D7B0",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 12,
-  },
-  profileStats: {
-    flexDirection: "row",
-    width: "100%",
-    justifyContent: "space-around",
-    borderTopWidth: 1,
-    borderTopColor: C.border,
-    paddingTop: 16,
-    marginTop: 18,
-  },
-  statSmallValue: {
-    color: C.teal,
-    fontSize: 19,
-    fontWeight: "900",
-    marginBottom: 4,
-  },
-  menuRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    backgroundColor: C.white,
-    borderRadius: 15,
-    padding: 13,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
+
   menuIcon: {
     width: 42,
     height: 42,
@@ -1315,6 +993,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+
   subHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -1368,7 +1047,11 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.border,
   },
-  detailImage: { width: "100%", height: 275, backgroundColor: "#EAEAEA" },
+  detailImage: {
+    width: "100%",
+    height: 275,
+    backgroundColor: "#EAEAEA",
+  },
   detailTitle: {
     color: C.text,
     fontSize: 27,
@@ -1394,4 +1077,61 @@ const s = StyleSheet.create({
     marginTop: 24,
   },
   primaryBtnText: { color: C.white, fontSize: 14, fontWeight: "900" },
+  animalImageContainer: {
+    width: "100%",
+    height: 120,
+    borderTopLeftRadius: 19,
+    borderTopRightRadius: 19,
+    overflow: "hidden",
+    backgroundColor: "#EAEAEA",
+  },
+  lockedAnimalImage: {
+    opacity: 0.45,
+  },
+  animalLockOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(28,43,35,0.15)",
+  },
+  animalCollectedBadge: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: C.teal,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  missionIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 15,
+    backgroundColor: C.pale,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  missionProgressTrack: {
+    height: 7,
+    backgroundColor: "#E8EEEB",
+    borderRadius: 10,
+    marginTop: 12,
+    overflow: "hidden",
+  },
+  missionProgressFill: {
+    height: "100%",
+    backgroundColor: C.teal,
+    borderRadius: 10,
+  },
+  missionProgressText: {
+    color: C.muted,
+    fontSize: 10,
+    fontWeight: "700",
+    marginTop: 5,
+  },
+  emptySection: {
+    marginBottom: 20,
+  },
 });

@@ -1,16 +1,16 @@
 import { supabase } from "@/lib/supabase";
-import { router } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    RefreshControl,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  RefreshControl,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 type Mission = {
@@ -39,6 +39,7 @@ type Reward = {
   token_cost: number;
   stock_quantity: number | null;
   is_active: boolean;
+  cosmetic_id: string | null;
 };
 
 type Redemption = {
@@ -75,6 +76,7 @@ export default function MissionsScreen() {
     {},
   );
   const [redemptions, setRedemptions] = useState<Redemption[]>([]);
+  const [refundMap, setRefundMap] = useState<Record<string, number>>({});
   const [tokenBalance, setTokenBalance] = useState(0);
   const [rewardLoading, setRewardLoading] = useState(true);
   const [rewardError, setRewardError] = useState<string | null>(null);
@@ -183,32 +185,51 @@ export default function MissionsScreen() {
         return;
       }
 
-      const [profileResult, rewardResult, redemptionResult] = await Promise.all(
-        [
-          supabase
-            .from("profiles")
-            .select("token_balance")
-            .eq("id", user.id)
-            .maybeSingle(),
+      const [
+        profileResult,
+        rewardResult,
+        redemptionResult,
+        refundResult,
+        ownedCosmeticsResult,
+      ] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("token_balance")
+          .eq("id", user.id)
+          .maybeSingle(),
 
-          supabase
-            .from("rewards")
-            .select(
-              "id, name, description, image_url, token_cost, stock_quantity, is_active",
-            )
-            .order("created_at", { ascending: false }),
+        supabase
+          .from("rewards")
+          .select(
+            "id, name, description, image_url, token_cost, stock_quantity, is_active, cosmetic_id",
+          )
+          .order("created_at", { ascending: false }),
 
-          supabase
-            .from("redemptions")
-            .select("id, reward_id, tokens_spent, status, redeemed_at")
-            .eq("user_id", user.id)
-            .order("redeemed_at", { ascending: false }),
-        ],
-      );
+        supabase
+          .from("redemptions")
+          .select("id, reward_id, tokens_spent, status, redeemed_at")
+          .eq("user_id", user.id)
+          .order("redeemed_at", { ascending: false }),
+
+        supabase
+          .from("token_transactions")
+          .select("redemption_id, amount")
+          .eq("user_id", user.id)
+          .eq("transaction_type", "adjustment")
+          .gt("amount", 0)
+          .not("redemption_id", "is", null),
+
+        supabase
+          .from("user_cosmetics")
+          .select("cosmetic_id")
+          .eq("user_id", user.id),
+      ]);
 
       if (profileResult.error) throw profileResult.error;
       if (rewardResult.error) throw rewardResult.error;
       if (redemptionResult.error) throw redemptionResult.error;
+      if (refundResult.error) throw refundResult.error;
+      if (ownedCosmeticsResult.error) throw ownedCosmeticsResult.error;
 
       setTokenBalance(profileResult.data?.token_balance ?? 0);
 
@@ -223,8 +244,44 @@ export default function MissionsScreen() {
         ),
       );
 
-      setRewards(allRewards.filter((reward) => reward.is_active));
+      const ownedCosmeticIds = new Set(
+        (ownedCosmeticsResult.data ?? []).map((item) => item.cosmetic_id),
+      );
+
+      const unavailableCosmeticRewardIds = new Set(
+        (redemptionResult.data ?? [])
+          .filter((redemption) =>
+            ["pending", "approved", "fulfilled"].includes(redemption.status),
+          )
+          .map((redemption) => redemption.reward_id),
+      );
+
+      const availableRewards = allRewards.filter((reward) => {
+        if (!reward.is_active) return false;
+
+        // Ordinary rewards remain available as usual.
+        if (!reward.cosmetic_id) return true;
+
+        // Hide cosmetics already owned by the visitor.
+        if (ownedCosmeticIds.has(reward.cosmetic_id)) return false;
+
+        // Hide cosmetics with an active or completed redemption.
+        if (unavailableCosmeticRewardIds.has(reward.id)) return false;
+
+        return true;
+      });
+
+      setRewards(availableRewards);
       setRedemptions((redemptionResult.data ?? []) as Redemption[]);
+      const refunds = refundResult.data ?? [];
+
+      setRefundMap(
+        Object.fromEntries(
+          refunds
+            .filter((item) => item.redemption_id !== null)
+            .map((item) => [item.redemption_id!, item.amount]),
+        ),
+      );
     } catch (err) {
       console.error("Failed to load rewards:", err);
       setRewardError(
@@ -237,10 +294,15 @@ export default function MissionsScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    loadMissions();
-    loadRewards();
-  }, [loadMissions, loadRewards]);
+  useFocusEffect(
+    useCallback(() => {
+      setMissionLoading(true);
+      setRewardLoading(true);
+
+      loadMissions();
+      loadRewards();
+    }, [loadMissions, loadRewards]),
+  );
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -467,7 +529,7 @@ export default function MissionsScreen() {
                   <View style={styles.cardHeading}>
                     <Text style={styles.missionTitle}>{reward.name}</Text>
                     <Text style={styles.description}>
-                      {reward.description || "ZooQuest reward."}
+                      {reward.description || "NatLens reward."}
                     </Text>
                   </View>
                 </View>
@@ -535,7 +597,14 @@ export default function MissionsScreen() {
                 <Text style={styles.historyCost}>
                   -{redemption.tokens_spent} tokens
                 </Text>
+
                 <Text style={styles.historyStatus}>{redemption.status}</Text>
+
+                {refundMap[redemption.id] !== undefined && (
+                  <Text style={styles.refundText}>
+                    +{refundMap[redemption.id]} refunded
+                  </Text>
+                )}
               </View>
             </View>
           ))
@@ -558,15 +627,8 @@ export default function MissionsScreen() {
         }
       >
         <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-          >
-            <Text style={styles.backText}>‹</Text>
-          </TouchableOpacity>
-
           <View style={styles.headerText}>
-            <Text style={styles.eyebrow}>YOUR ZOOQUEST JOURNEY</Text>
+            <Text style={styles.eyebrow}>YOUR NATLENS JOURNEY</Text>
             <Text style={styles.title}>Tasks</Text>
             <Text style={styles.subtitle}>
               Complete missions, earn tokens, and redeem rewards.
@@ -618,19 +680,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 14,
-  },
-  backButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  backText: {
-    color: C.white,
-    fontSize: 30,
-    lineHeight: 34,
   },
   headerText: {
     flex: 1,
@@ -932,5 +981,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 5,
     textTransform: "capitalize",
+  },
+  refundText: {
+    color: C.green,
+    fontSize: 11,
+    fontWeight: "800",
+    marginTop: 5,
   },
 });

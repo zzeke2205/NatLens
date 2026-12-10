@@ -1,14 +1,14 @@
 import { supabase } from "@/lib/supabase";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 type RedemptionStatus =
@@ -31,6 +31,7 @@ type Redemption = {
   } | null;
   rewards: {
     name: string;
+    cosmetic_id: string | null;
   } | null;
 };
 
@@ -87,8 +88,9 @@ export default function RedemptionManagementScreen() {
           display_name
         ),
         rewards (
-          name
-        )
+  name,
+  cosmetic_id
+)
       `,
       )
       .order("redeemed_at", { ascending: false });
@@ -125,10 +127,34 @@ export default function RedemptionManagementScreen() {
           onPress: async () => {
             setUpdatingId(redemption.id);
 
-            const { error } = await supabase
-              .from("redemptions")
-              .update({ status: newStatus })
-              .eq("id", redemption.id);
+            let error = null;
+
+            if (newStatus === "rejected") {
+              const { error: rpcError } = await supabase.rpc(
+                "reject_redemption",
+                {
+                  p_redemption_id: redemption.id,
+                },
+              );
+
+              error = rpcError;
+            } else if (newStatus === "approved") {
+              const { error: rpcError } = await supabase.rpc(
+                "approve_redemption",
+                {
+                  p_redemption_id: redemption.id,
+                },
+              );
+
+              error = rpcError;
+            } else {
+              const { error: updateError } = await supabase
+                .from("redemptions")
+                .update({ status: newStatus })
+                .eq("id", redemption.id);
+
+              error = updateError;
+            }
 
             setUpdatingId(null);
 
@@ -261,7 +287,10 @@ export default function RedemptionManagementScreen() {
                   { color: getStatusColor(redemption.status) },
                 ]}
               >
-                {redemption.status.toUpperCase()}
+                {redemption.status === "approved" &&
+                redemption.rewards?.cosmetic_id
+                  ? "APPROVED · UNLOCKED"
+                  : redemption.status.toUpperCase()}
               </Text>
             </View>
 
@@ -301,14 +330,15 @@ export default function RedemptionManagementScreen() {
                   </>
                 )}
 
-                {redemption.status === "approved" && (
-                  <TouchableOpacity
-                    style={styles.fulfillButton}
-                    onPress={() => updateStatus(redemption, "fulfilled")}
-                  >
-                    <Text style={styles.buttonText}>Mark as Fulfilled</Text>
-                  </TouchableOpacity>
-                )}
+                {redemption.status === "approved" &&
+                  !redemption.rewards?.cosmetic_id && (
+                    <TouchableOpacity
+                      style={styles.fulfillButton}
+                      onPress={() => updateStatus(redemption, "fulfilled")}
+                    >
+                      <Text style={styles.buttonText}>Mark as Fulfilled</Text>
+                    </TouchableOpacity>
+                  )}
               </View>
             )}
           </View>

@@ -7,6 +7,7 @@ import {
   Alert,
   Image,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -179,8 +180,8 @@ export default function ZooDexScreen() {
         error,
       } = await supabase.auth.getSession();
 
-      console.log("ZooQuest session user:", session?.user?.id ?? null);
-      console.log("ZooQuest session error:", error?.message ?? null);
+      console.log("NatLens session user:", session?.user?.id ?? null);
+      console.log("NatLens session error:", error?.message ?? null);
     }
 
     checkSession();
@@ -226,7 +227,12 @@ export default function ZooDexScreen() {
   };
 
   return (
-    <View style={s.container}>
+    <ScrollView
+      style={s.container}
+      contentContainerStyle={s.scrollContent}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+    >
       {/* Teal header */}
       <View style={s.hero}>
         <View style={s.header}>
@@ -465,12 +471,13 @@ export default function ZooDexScreen() {
 
         <View style={s.bottomSpacing} />
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
 const s = StyleSheet.create({
   container: {
+    flex: 1,
     backgroundColor: C.bg,
   },
   hero: {
@@ -686,7 +693,7 @@ const s = StyleSheet.create({
     opacity: 0.45,
   },
   lockOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(28,43,35,0.15)",
@@ -723,5 +730,8 @@ const s = StyleSheet.create({
   },
   bottomSpacing: {
     height: 25,
+  },
+  scrollContent: {
+    paddingBottom: 20,
   },
 });

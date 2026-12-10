@@ -1,13 +1,13 @@
 import { discoverSpeciesFromQR } from "@/lib/speciesDiscovery";
 import { useState } from "react";
 import {
-    Alert,
-    Image,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  Alert,
+  Image,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 import AnimalScanner from "./AnimalScanner";
@@ -24,6 +24,8 @@ export default function AnimalScannerScreen({
   const [qrScannerActive, setQrScannerActive] = useState(false);
   const [discoveredSpecies, setDiscoveredSpecies] = useState<any>(null);
   const [isAlreadyDiscovered, setIsAlreadyDiscovered] = useState(false);
+  const [unlockedCosmetics, setUnlockedCosmetics] = useState<any[]>([]);
+  const [cosmeticError, setCosmeticError] = useState<string | null>(null);
 
   const handleQRCodeScanned = async (data: string) => {
     setQrScannerActive(false);
@@ -33,6 +35,8 @@ export default function AnimalScannerScreen({
 
       setDiscoveredSpecies(result.species);
       setIsAlreadyDiscovered(result.status === "already_discovered");
+      setUnlockedCosmetics(result.unlockedCosmetics ?? []);
+      setCosmeticError(result.cosmeticError ?? null);
     } catch (error: any) {
       console.error("Species discovery error:", error);
 
@@ -102,6 +106,33 @@ export default function AnimalScannerScreen({
               : "Congratulations! This animal has been added to your ZooDex collection."}
           </Text>
 
+          {unlockedCosmetics.length > 0 && (
+            <View style={styles.cosmeticUnlockCard}>
+              <Text style={styles.cosmeticUnlockTitle}>
+                🎁 New Cosmetic Unlocked!
+              </Text>
+
+              {unlockedCosmetics.map((cosmetic) => (
+                <Text
+                  key={cosmetic.cosmetic_id}
+                  style={styles.cosmeticUnlockName}
+                >
+                  {cosmetic.cosmetic_name}
+                </Text>
+              ))}
+
+              <Text style={styles.cosmeticUnlockDescription}>
+                Visit your Profile to equip your new cosmetic.
+              </Text>
+            </View>
+          )}
+
+          {cosmeticError && (
+            <Text style={styles.cosmeticError}>
+              Cosmetic unlock failed: {cosmeticError}
+            </Text>
+          )}
+
           {discoveredSpecies.description ? (
             <Text style={styles.animalDescription}>
               {discoveredSpecies.description}
@@ -114,7 +145,12 @@ export default function AnimalScannerScreen({
 
           <TouchableOpacity
             style={styles.scanAgainButton}
-            onPress={() => setDiscoveredSpecies(null)}
+            onPress={() => {
+              setDiscoveredSpecies(null);
+              setUnlockedCosmetics([]);
+              setCosmeticError(null);
+              setIsAlreadyDiscovered(false);
+            }}
           >
             <Text style={styles.scanAgainText}>Discover Another Animal</Text>
           </TouchableOpacity>
@@ -340,5 +376,38 @@ const styles = StyleSheet.create({
     color: "#34857B",
     fontSize: 14,
     fontWeight: "700",
+  },
+  cosmeticUnlockCard: {
+    width: "100%",
+    backgroundColor: "#EAF6EF",
+    borderRadius: 14,
+    padding: 16,
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderColor: "#C8E6D2",
+  },
+  cosmeticUnlockTitle: {
+    color: "#26734D",
+    fontSize: 16,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+  cosmeticUnlockName: {
+    color: "#1C2B23",
+    fontSize: 17,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+  cosmeticUnlockDescription: {
+    color: "#68766F",
+    fontSize: 12,
+    textAlign: "center",
+  },
+  cosmeticError: {
+    color: "#B45309",
+    fontSize: 13,
+    textAlign: "center",
+    lineHeight: 20,
   },
 });

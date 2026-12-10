@@ -17,7 +17,7 @@ export default function RootLayout() {
         <Stack.Screen name="login" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="animal/[id]" />
-        <Stack.Screen name="missions" />
+        <Stack.Screen name="edit-profile" />
 
         {/* Staff Portal */}
         <Stack.Screen name="staff/index" />

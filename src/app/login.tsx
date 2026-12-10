@@ -1,4 +1,4 @@
-import { router } from "expo-router";
+import { Href, router } from "expo-router";
 import { useState } from "react";
 import {
   ActivityIndicator,
@@ -120,7 +120,7 @@ export default function LoginScreen() {
 
         // Redirect according to account role
         if (isStaff) {
-          router.replace("/staff/index");
+          router.replace("/staff" as Href);
         } else {
           router.replace("/(tabs)");
         }
