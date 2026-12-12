@@ -65,6 +65,15 @@ export default function HomeScreen() {
   const [tokens, setTokens] = useState(0);
   const [collectedCount, setCollectedCount] = useState(0);
   const [completedCount, setCompletedCount] = useState(0);
+
+  // Profile customisation
+  const [avatarImage, setAvatarImage] = useState<string | null>(null);
+  const [frameImage, setFrameImage] = useState<string | null>(null);
+  const [showcasedBadge, setShowcasedBadge] = useState<{
+    name: string;
+    image_url: string | null;
+  } | null>(null);
+
   const [statsLoading, setStatsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -90,7 +99,7 @@ export default function HomeScreen() {
     return [...lockedAnimals, ...discoveredAnimals].slice(0, 5);
   }, [filtered, collectedSpeciesIds]);
 
-  // Load homepage profile statistics.
+  // Load homepage profile statistics and customisation.
   const loadHomepageData = useCallback(async () => {
     try {
       const {
@@ -109,10 +118,12 @@ export default function HomeScreen() {
         missionResult,
         activeMissionsResult,
         userMissionsResult,
+        equippedResult,
+        showcasedResult,
       ] = await Promise.all([
         supabase
           .from("profiles")
-          .select("display_name, token_balance")
+          .select("display_name, username, token_balance")
           .eq("id", user.id)
           .single(),
 
@@ -141,6 +152,20 @@ export default function HomeScreen() {
           .from("user_missions")
           .select("mission_id, progress, is_completed")
           .eq("user_id", user.id),
+
+        supabase
+          .from("user_equipped_cosmetics")
+          .select("equipped_avatar_id, equipped_frame_id")
+          .eq("user_id", user.id)
+          .maybeSingle(),
+
+        supabase
+          .from("user_showcased_badges")
+          .select("badge_id")
+          .eq("user_id", user.id)
+          .order("display_order", { ascending: true })
+          .limit(1)
+          .maybeSingle(),
       ]);
 
       if (profileResult.error) throw profileResult.error;
@@ -148,12 +173,65 @@ export default function HomeScreen() {
       if (missionResult.error) throw missionResult.error;
       if (activeMissionsResult.error) throw activeMissionsResult.error;
       if (userMissionsResult.error) throw userMissionsResult.error;
+      if (equippedResult.error) throw equippedResult.error;
+      if (showcasedResult.error) throw showcasedResult.error;
 
-      setDisplayName(profileResult.data.display_name || "Explorer");
+      // Profile information
+      setDisplayName(
+        profileResult.data.display_name ||
+          profileResult.data.username ||
+          "Explorer",
+      );
       setTokens(profileResult.data.token_balance ?? 0);
       setCollectedCount(collectionResult.count ?? 0);
       setCompletedCount(missionResult.count ?? 0);
 
+      // Equipped avatar and frame
+      const equippedAvatarId = equippedResult.data?.equipped_avatar_id;
+      const equippedFrameId = equippedResult.data?.equipped_frame_id;
+
+      const cosmeticIds = [equippedAvatarId, equippedFrameId].filter(
+        (id): id is string => Boolean(id),
+      );
+
+      if (cosmeticIds.length > 0) {
+        const { data: cosmetics, error: cosmeticsError } = await supabase
+          .from("cosmetics")
+          .select("id, image_url")
+          .in("id", cosmeticIds);
+
+        if (cosmeticsError) throw cosmeticsError;
+
+        setAvatarImage(
+          cosmetics?.find((item) => item.id === equippedAvatarId)?.image_url ??
+            null,
+        );
+
+        setFrameImage(
+          cosmetics?.find((item) => item.id === equippedFrameId)?.image_url ??
+            null,
+        );
+      } else {
+        setAvatarImage(null);
+        setFrameImage(null);
+      }
+
+      // First showcased achievement badge
+      if (showcasedResult.data?.badge_id) {
+        const { data: badge, error: badgeError } = await supabase
+          .from("badges")
+          .select("name, image_url")
+          .eq("id", showcasedResult.data.badge_id)
+          .maybeSingle();
+
+        if (badgeError) throw badgeError;
+
+        setShowcasedBadge(badge ?? null);
+      } else {
+        setShowcasedBadge(null);
+      }
+
+      // Active mission selection
       const userMissionMap = new Map(
         (userMissionsResult.data ?? []).map((item) => [item.mission_id, item]),
       );
@@ -296,15 +374,77 @@ export default function HomeScreen() {
                   <Text style={s.badgeText}>3</Text>
                 </View>
               </TouchableOpacity>
-
-              <TouchableOpacity
-                style={s.avatar}
-                onPress={() => router.push("/profile")}
-              >
-                <Text style={{ fontSize: 21 }}>👤</Text>
-              </TouchableOpacity>
             </View>
           </View>
+
+          {/* Profile customisation preview */}
+          <TouchableOpacity
+            style={s.homeProfileRow}
+            onPress={() => router.push("/profile")}
+            activeOpacity={0.8}
+          >
+            <View style={s.homeAvatarWrapper}>
+              <View style={s.homeAvatar}>
+                {avatarImage ? (
+                  <Image
+                    source={{ uri: avatarImage }}
+                    style={s.homeAvatarImage}
+                    resizeMode="contain"
+                  />
+                ) : (
+                  <Text style={{ fontSize: 30 }}>🐼</Text>
+                )}
+              </View>
+
+              {frameImage && (
+                <Image
+                  source={{ uri: frameImage }}
+                  style={s.homeAvatarFrame}
+                  resizeMode="contain"
+                />
+              )}
+            </View>
+
+            <View style={s.homeBadgeWrapper}>
+              {showcasedBadge ? (
+                <>
+                  {showcasedBadge.image_url ? (
+                    <Image
+                      source={{ uri: showcasedBadge.image_url }}
+                      style={s.homeBadgeImage}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <Ionicons
+                      name="ribbon-outline"
+                      size={32}
+                      color="rgba(255,255,255,0.7)"
+                    />
+                  )}
+
+                  <View style={s.homeProfileText}>
+                    <Text style={s.homeProfileLabel}>SHOWCASED BADGE</Text>
+                    <Text style={s.homeBadgeName} numberOfLines={1}>
+                      {showcasedBadge.name}
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Ionicons
+                    name="ribbon-outline"
+                    size={32}
+                    color="rgba(255,255,255,0.7)"
+                  />
+
+                  <View style={s.homeProfileText}>
+                    <Text style={s.homeProfileLabel}>BADGES</Text>
+                    <Text style={s.homeBadgeName}>No badge selected</Text>
+                  </View>
+                </>
+              )}
+            </View>
+          </TouchableOpacity>
 
           <View style={s.stats}>
             <Stat
@@ -669,7 +809,7 @@ const s = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
-    marginBottom: 25,
+    marginBottom: 8,
   },
   greeting: { color: "rgba(255,255,255,0.8)", fontSize: 14 },
   name: { color: C.white, fontSize: 30, fontWeight: "900", marginTop: 3 },
@@ -1133,5 +1273,70 @@ const s = StyleSheet.create({
   },
   emptySection: {
     marginBottom: 20,
+  },
+
+  homeProfileRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 0,
+    gap: 14,
+  },
+
+  homeAvatarWrapper: {
+    width: 64,
+    height: 64,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  homeAvatar: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+    overflow: "hidden",
+  },
+
+  homeAvatarImage: {
+    width: "100%",
+    height: "100%",
+  },
+
+  homeAvatarFrame: {
+    position: "absolute",
+    width: 68,
+    height: 68,
+  },
+
+  homeBadgeWrapper: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    flex: 1,
+  },
+
+  homeBadgeImage: {
+    width: 42,
+    height: 42,
+  },
+
+  homeProfileText: {
+    flex: 1,
+  },
+
+  homeProfileLabel: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "rgba(255,255,255,0.7)",
+    letterSpacing: 1,
+  },
+
+  homeBadgeName: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: C.white,
+    marginTop: 3,
   },
 });

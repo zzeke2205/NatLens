@@ -49,13 +49,11 @@ const managementItems = [
     icon: "🎯",
     route: "/staff/missions" as const,
   },
-];
-
-const upcomingItems = [
   {
     title: "Visitor Management",
-    description: "Manage visitor accounts and information.",
+    description: "View visitor profiles, collections and activity.",
     icon: "👥",
+    route: "/staff/visitors" as const,
   },
 ];
 
@@ -184,26 +182,6 @@ export default function StaffDashboardScreen() {
             <Text style={styles.arrow}>›</Text>
           </TouchableOpacity>
         ))}
-
-        {/* Upcoming Management */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Coming Soon</Text>
-        </View>
-
-        {upcomingItems.map((item) => (
-          <View key={item.title} style={styles.upcomingCard}>
-            <View style={styles.cardIcon}>
-              <Text style={styles.iconText}>{item.icon}</Text>
-            </View>
-
-            <View style={styles.cardContent}>
-              <Text style={styles.cardTitle}>{item.title}</Text>
-              <Text style={styles.cardDescription}>{item.description}</Text>
-              <Text style={styles.comingSoonLabel}>Coming soon</Text>
-            </View>
-          </View>
-        ))}
-
         <Text style={styles.footer}>NATLENS Staff Portal</Text>
       </ScrollView>
     </SafeAreaView>
@@ -317,17 +295,6 @@ const styles = StyleSheet.create({
     padding: 15,
     marginBottom: 12,
   },
-  upcomingCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#F0F2F1",
-    borderRadius: 15,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 15,
-    marginBottom: 12,
-    opacity: 0.75,
-  },
   cardIcon: {
     width: 46,
     height: 46,
@@ -358,12 +325,6 @@ const styles = StyleSheet.create({
     fontSize: 28,
     color: COLORS.primary,
     marginLeft: 8,
-  },
-  comingSoonLabel: {
-    fontSize: 10,
-    fontWeight: "800",
-    color: COLORS.primary,
-    marginTop: 7,
   },
   footer: {
     textAlign: "center",
