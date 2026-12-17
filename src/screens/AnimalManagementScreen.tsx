@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase";
+import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -328,6 +329,18 @@ export default function AnimalManagementScreen() {
               </TouchableOpacity>
 
               <TouchableOpacity
+                style={styles.locationButton}
+                onPress={() =>
+                  router.push({
+                    pathname: "/staff/animal-location-picker",
+                    params: { speciesId: animal.id },
+                  })
+                }
+              >
+                <Text style={styles.locationButtonText}>Set Location</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
                 style={styles.cancelButton}
                 onPress={() => togglePublished(animal)}
               >
@@ -490,6 +503,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   cancelText: {
+    color: "#34857B",
+    fontWeight: "800",
+  },
+  locationButton: {
+    backgroundColor: "#E9F1F0",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: "#34857B",
+  },
+  locationButtonText: {
     color: "#34857B",
     fontWeight: "800",
   },

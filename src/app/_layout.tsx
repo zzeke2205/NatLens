@@ -22,6 +22,7 @@ export default function RootLayout() {
         {/* Staff Portal */}
         <Stack.Screen name="staff/index" />
         <Stack.Screen name="staff/animals" />
+        <Stack.Screen name="staff/animal-location-picker" />
         <Stack.Screen name="staff/rewards" />
         <Stack.Screen name="staff/redemptions" />
       </Stack>
