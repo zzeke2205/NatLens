@@ -25,17 +25,32 @@ const C = {
   text: "#1C2B23",
   muted: "#8E9A94",
   border: "#E5EAE8",
-  green: "#52A66A",
 };
+
+type AnimalCategory = "Mammal" | "Bird" | "Reptile";
 
 type Animal = {
   id: string;
   name: string;
   scientific: string;
   image: string;
-  habitat: string;
-  fact: string;
+  category: AnimalCategory | null;
+  geographicalTags: string[];
+  environmentTags: string[];
 };
+
+function normalizeCategory(name: string | null): AnimalCategory | null {
+  switch (name?.trim().toLowerCase()) {
+    case "mammals":
+      return "Mammal";
+    case "birds":
+      return "Bird";
+    case "reptiles":
+      return "Reptile";
+    default:
+      return null;
+  }
+}
 
 type ActiveMission = {
   id: string;
@@ -43,7 +58,6 @@ type ActiveMission = {
   description: string | null;
   points_reward: number;
   token_reward: number;
-  mission_type: string;
   target_value: number;
   progress: number;
 };
@@ -56,6 +70,7 @@ export default function HomeScreen() {
   const [databaseAnimals, setDatabaseAnimals] = useState<Animal[]>([]);
   const [collectedSpeciesIds, setCollectedSpeciesIds] = useState<string[]>([]);
   const [animalsLoading, setAnimalsLoading] = useState(true);
+  const [animalsError, setAnimalsError] = useState(false);
   const [activeMission, setActiveMission] = useState<ActiveMission | null>(
     null,
   );
@@ -87,17 +102,85 @@ export default function HomeScreen() {
     [databaseAnimals, query],
   );
 
-  const continueExploringAnimals = useMemo(() => {
-    const lockedAnimals = filtered.filter(
-      (animal) => !collectedSpeciesIds.includes(animal.id),
+  const recommendedAnimals = useMemo(() => {
+    const collectedIds = new Set(collectedSpeciesIds);
+
+    const undiscovered = filtered.filter(
+      (animal) => !collectedIds.has(animal.id),
     );
 
-    const discoveredAnimals = filtered.filter((animal) =>
-      collectedSpeciesIds.includes(animal.id),
+    // No collection yet: balance recommendations across categories.
+    if (collectedIds.size === 0) {
+      const categories: AnimalCategory[] = ["Mammal", "Bird", "Reptile"];
+      const balanced: Animal[] = [];
+
+      categories.forEach((category) => {
+        const animal = undiscovered.find(
+          (item) =>
+            item.category === category &&
+            !balanced.some((selected) => selected.id === item.id),
+        );
+
+        if (animal) balanced.push(animal);
+      });
+
+      undiscovered.forEach((animal) => {
+        if (
+          balanced.length < 5 &&
+          !balanced.some((selected) => selected.id === animal.id)
+        ) {
+          balanced.push(animal);
+        }
+      });
+
+      return balanced.slice(0, 5);
+    }
+
+    const collectedAnimals = databaseAnimals.filter((animal) =>
+      collectedIds.has(animal.id),
     );
 
-    return [...lockedAnimals, ...discoveredAnimals].slice(0, 5);
-  }, [filtered, collectedSpeciesIds]);
+    const tagSets = new Map(
+      databaseAnimals.map((animal) => [
+        animal.id,
+        {
+          environment: new Set(animal.environmentTags),
+          geography: new Set(animal.geographicalTags),
+        },
+      ]),
+    );
+
+    const scoredAnimals = undiscovered.map((animal) => {
+      let score = 0;
+
+      const animalTags = tagSets.get(animal.id);
+
+      collectedAnimals.forEach((collected) => {
+        const collectedTags = tagSets.get(collected.id);
+
+        if (!animalTags || !collectedTags) return;
+
+        animal.environmentTags.forEach((tag) => {
+          if (collectedTags.environment.has(tag)) score += 3;
+        });
+
+        animal.geographicalTags.forEach((tag) => {
+          if (collectedTags.geography.has(tag)) score += 2;
+        });
+
+        if (animal.category && animal.category === collected.category) {
+          score += 1;
+        }
+      });
+
+      return { animal, score };
+    });
+
+    return scoredAnimals
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5)
+      .map((item) => item.animal);
+  }, [filtered, collectedSpeciesIds, databaseAnimals]);
 
   // Load homepage profile statistics and customisation.
   const loadHomepageData = useCallback(async () => {
@@ -141,7 +224,7 @@ export default function HomeScreen() {
         supabase
           .from("missions")
           .select(
-            "id, title, description, points_reward, token_reward, mission_type, target_value",
+            "id, title, description, points_reward, token_reward, target_value",
           )
           .eq("is_active", true)
           .or(`start_at.is.null,start_at.lte.${now}`)
@@ -286,26 +369,8 @@ export default function HomeScreen() {
   // Load published animals and the current user's ZooDex collection.
   const loadAnimals = useCallback(async () => {
     try {
-      const { data, error } = await supabase
-        .from("species")
-        .select(
-          "id, common_name, scientific_name, cover_image_url, habitat, description",
-        )
-        .eq("is_published", true)
-        .order("common_name");
-
-      if (error) throw error;
-
-      const formattedAnimals: Animal[] = (data ?? []).map((item) => ({
-        id: item.id,
-        name: item.common_name,
-        scientific: item.scientific_name ?? "",
-        image: item.cover_image_url ?? "",
-        habitat: item.habitat ?? "Habitat information unavailable",
-        fact: item.description ?? "No animal information available yet.",
-      }));
-
-      setDatabaseAnimals(formattedAnimals);
+      setAnimalsError(false);
+      setAnimalsLoading(true);
 
       const {
         data: { user },
@@ -314,19 +379,125 @@ export default function HomeScreen() {
 
       if (userError) throw userError;
 
-      if (user) {
-        const { data: collection, error: collectionError } = await supabase
-          .from("user_species_collection")
-          .select("species_id")
-          .eq("user_id", user.id);
+      const { data, error } = await supabase
+        .from("species")
+        .select(
+          `
+        id,
+        common_name,
+        scientific_name,
+        cover_image_url,
+        category:species_categories(name)
+      `,
+        )
+        .eq("is_published", true)
+        .order("common_name");
 
-        if (collectionError) throw collectionError;
+      if (error) throw error;
 
-        setCollectedSpeciesIds(
-          (collection ?? []).map((item) => item.species_id),
-        );
+      const publishedSpeciesIds = (data ?? []).map((item) => item.id);
+
+      const { data: tagData, error: tagError } =
+        publishedSpeciesIds.length > 0
+          ? await supabase
+              .from("species_habitat_tags")
+              .select("species_id, habitat_tags(name, tag_type)")
+              .in("species_id", publishedSpeciesIds)
+          : { data: [], error: null };
+
+      if (tagError) throw tagError;
+
+      type HabitatTagRow = {
+        species_id: string;
+        habitat_tags:
+          | { name: string; tag_type: string }
+          | { name: string; tag_type: string }[]
+          | null;
+      };
+
+      const tagRows = (tagData ?? []) as unknown as HabitatTagRow[];
+
+      const tagsBySpecies = new Map<
+        string,
+        { geographical: string[]; environment: string[] }
+      >();
+
+      tagRows.forEach((row) => {
+        const relation = row.habitat_tags;
+        const tags = Array.isArray(relation)
+          ? relation
+          : relation
+            ? [relation]
+            : [];
+
+        const existing = tagsBySpecies.get(row.species_id) ?? {
+          geographical: [],
+          environment: [],
+        };
+
+        tags.forEach((tag) => {
+          if (tag.tag_type === "geographical_range") {
+            existing.geographical.push(tag.name);
+          } else if (tag.tag_type === "habitat_environment") {
+            existing.environment.push(tag.name);
+          }
+        });
+
+        tagsBySpecies.set(row.species_id, existing);
+      });
+
+      const formattedAnimals: Animal[] = (data ?? []).map((item) => {
+        const categoryRelation = (
+          item as unknown as {
+            category:
+              | { name: string | null }
+              | { name: string | null }[]
+              | null;
+          }
+        ).category;
+
+        const categoryName = Array.isArray(categoryRelation)
+          ? categoryRelation[0]?.name
+          : categoryRelation?.name;
+
+        const tags = tagsBySpecies.get(item.id);
+
+        return {
+          id: item.id,
+          name: item.common_name,
+          scientific: item.scientific_name ?? "",
+          image: item.cover_image_url ?? "",
+          category: normalizeCategory(categoryName ?? null),
+          geographicalTags: tags?.geographical ?? [],
+          environmentTags: tags?.environment ?? [],
+        };
+      });
+
+      setDatabaseAnimals(formattedAnimals);
+
+      if (user && formattedAnimals.length > 0) {
+        try {
+          const { data: collection, error: collectionError } = await supabase
+            .from("user_species_collection")
+            .select("species_id")
+            .eq("user_id", user.id);
+
+          if (collectionError) throw collectionError;
+
+          setCollectedSpeciesIds(
+            (collection ?? []).map((item) => item.species_id),
+          );
+        } catch (error) {
+          setCollectedSpeciesIds([]);
+          console.error("Collection loading error:", error);
+        }
+      } else {
+        setCollectedSpeciesIds([]);
       }
     } catch (error) {
+      setAnimalsError(true);
+      setDatabaseAnimals([]);
+      setCollectedSpeciesIds([]);
       console.error("Animal loading error:", error);
     } finally {
       setAnimalsLoading(false);
@@ -360,20 +531,6 @@ export default function HomeScreen() {
             <View>
               <Text style={s.greeting}>Welcome back,</Text>
               <Text style={s.name}>{displayName}! 👋</Text>
-            </View>
-
-            <View style={s.headerBtns}>
-              <TouchableOpacity
-                style={s.iconBtn}
-                onPress={() =>
-                  Alert.alert("Notifications", "You are all caught up!")
-                }
-              >
-                <Text style={{ fontSize: 21, color: C.white }}>♧</Text>
-                <View style={s.badge}>
-                  <Text style={s.badgeText}>3</Text>
-                </View>
-              </TouchableOpacity>
             </View>
           </View>
 
@@ -500,38 +657,33 @@ export default function HomeScreen() {
         </TouchableOpacity>
 
         <Section
-          title="Continue Exploring"
+          title="Recommended for You"
           action="See all"
           onAction={() => router.push("/zoodex")}
         />
 
         {animalsLoading ? (
-          <Empty text="Loading animals..." />
-        ) : continueExploringAnimals.length > 0 ? (
+          <Empty text="Finding recommendations..." />
+        ) : animalsError ? (
+          <View style={s.emptySection}>
+            <Empty text="Unable to load animals. Pull down to try again." />
+          </View>
+        ) : recommendedAnimals.length > 0 ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={s.carousel}
           >
-            {continueExploringAnimals.map((a) => (
+            {recommendedAnimals.map((a) => (
               <AnimalCard
                 key={a.id}
                 animal={a}
-                onPress={() => {
-                  if (collectedSpeciesIds.includes(a.id)) {
-                    router.push({
-                      pathname: "/animal/[id]",
-                      params: { id: a.id },
-                    });
-                  } else {
-                    Alert.alert(
-                      "Animal Locked",
-                      "Discover this animal by scanning its QR code or using the animal scanner.",
-                      [{ text: "Got it" }],
-                    );
-                  }
-                }}
-                collected={collectedSpeciesIds.includes(a.id)}
+                onPress={() =>
+                  Alert.alert(
+                    "Animal Locked",
+                    "Discover this animal at the zoo to unlock its information.",
+                  )
+                }
               />
             ))}
           </ScrollView>
@@ -541,7 +693,9 @@ export default function HomeScreen() {
               text={
                 databaseAnimals.length === 0
                   ? "No published animals are available yet."
-                  : "No animals match your search. Try another name."
+                  : filtered.length === 0
+                    ? "No animals match your search. Try another name."
+                    : "You've discovered every available animal. Great work!"
               }
             />
           </View>
@@ -611,15 +765,6 @@ export default function HomeScreen() {
         )}
       </ScrollView>
     </SafeAreaView>
-  );
-}
-
-function Heading({ title, subtitle }: { title: string; subtitle: string }) {
-  return (
-    <View style={{ marginBottom: 22 }}>
-      <Text style={s.pageTitle}>{title}</Text>
-      <Text style={s.pageSubtitle}>{subtitle}</Text>
-    </View>
   );
 }
 
@@ -699,11 +844,9 @@ function Stat({
 function AnimalCard({
   animal,
   onPress,
-  collected,
 }: {
   animal: Animal;
   onPress: () => void;
-  collected: boolean;
 }) {
   return (
     <TouchableOpacity
@@ -715,14 +858,14 @@ function AnimalCard({
         {animal.image ? (
           <Image
             source={{ uri: animal.image }}
-            style={[s.animalImage, !collected && s.lockedAnimalImage]}
+            style={[s.animalImage, s.lockedAnimalImage]}
             resizeMode="cover"
           />
         ) : (
           <View
             style={[
               s.animalImage,
-              !collected && s.lockedAnimalImage,
+              s.lockedAnimalImage,
               { alignItems: "center", justifyContent: "center" },
             ]}
           >
@@ -730,29 +873,18 @@ function AnimalCard({
           </View>
         )}
 
-        {!collected && (
-          <View style={s.animalLockOverlay}>
-            <Ionicons name="lock-closed" size={25} color={C.white} />
-          </View>
-        )}
-
-        {collected && (
-          <View style={s.animalCollectedBadge}>
-            <Text style={{ color: C.white, fontSize: 12 }}>✓</Text>
-          </View>
-        )}
+        <View style={s.animalLockOverlay}>
+          <Ionicons name="lock-closed" size={25} color={C.white} />
+        </View>
       </View>
 
       <View style={s.animalInfo}>
         <Text style={s.animalName} numberOfLines={1}>
-          {collected ? animal.name : "Unknown Animal"}
+          Unknown Animal
         </Text>
 
-        <Text
-          style={[s.animalBadge, { color: collected ? C.green : C.muted }]}
-          numberOfLines={1}
-        >
-          {collected ? "✓ In ZooDex" : "🔒 Scan to unlock"}
+        <Text style={[s.animalBadge, { color: C.muted }]} numberOfLines={1}>
+          Scan to unlock
         </Text>
       </View>
     </TouchableOpacity>
@@ -768,34 +900,10 @@ function Empty({ text }: { text: string }) {
   );
 }
 
-function InfoRow({
-  icon,
-  title,
-  value,
-}: {
-  icon: string;
-  title: string;
-  value: string;
-}) {
-  return (
-    <View style={s.infoRow}>
-      <View style={s.menuIcon}>
-        <Text style={{ fontSize: 20 }}>{icon}</Text>
-      </View>
-
-      <View style={{ flex: 1 }}>
-        <Text style={s.cardTitle}>{title}</Text>
-        <Text style={s.muted}>{value}</Text>
-      </View>
-    </View>
-  );
-}
-
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
   page: { flex: 1, backgroundColor: C.bg },
   content: { paddingBottom: 22 },
-  pad: { paddingHorizontal: 22, paddingTop: 24, paddingBottom: 28 },
 
   hero: {
     backgroundColor: C.teal,
@@ -813,36 +921,6 @@ const s = StyleSheet.create({
   },
   greeting: { color: "rgba(255,255,255,0.8)", fontSize: 14 },
   name: { color: C.white, fontSize: 30, fontWeight: "900", marginTop: 3 },
-  headerBtns: { flexDirection: "row", gap: 10 },
-  iconBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  badge: {
-    position: "absolute",
-    top: -2,
-    right: -2,
-    backgroundColor: C.orange,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  badgeText: { color: C.white, fontSize: 10, fontWeight: "900" },
-  avatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: "#F5C988",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
   stats: { flexDirection: "row", gap: 9 },
   stat: {
     flex: 1,
@@ -1004,47 +1082,6 @@ const s = StyleSheet.create({
     fontWeight: "900",
     marginTop: 7,
   },
-  infoBanner: {
-    marginHorizontal: 24,
-    marginBottom: 20,
-    padding: 14,
-    backgroundColor: "#FFF0E8",
-    borderRadius: 17,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-
-  nav: {
-    flexDirection: "row",
-    backgroundColor: C.white,
-    borderTopWidth: 1,
-    borderTopColor: "#F0F0F0",
-    paddingTop: 9,
-    paddingBottom: 7,
-    paddingHorizontal: 6,
-    elevation: 10,
-  },
-  navItem: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 3,
-    paddingVertical: 2,
-  },
-  navIcon: { color: "#A0AAB2", fontSize: 23 },
-  navIconActive: { color: C.teal },
-  navLabel: { color: "#A0AAB2", fontSize: 10, fontWeight: "600" },
-  navLabelActive: { color: C.teal, fontWeight: "900" },
-
-  pageTitle: {
-    color: C.text,
-    fontSize: 28,
-    fontWeight: "900",
-    marginBottom: 6,
-  },
-  pageSubtitle: { color: C.muted, fontSize: 13, lineHeight: 20 },
-
   empty: {
     alignItems: "center",
     gap: 10,
@@ -1059,164 +1096,6 @@ const s = StyleSheet.create({
     textAlign: "center",
     marginTop: 8,
   },
-
-  mapPlaceholder: {
-    height: 235,
-    backgroundColor: "#E5F0E9",
-    borderRadius: 22,
-    marginBottom: 25,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 30,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "#C9DED1",
-  },
-  pin: {
-    position: "absolute",
-    fontSize: 24,
-    backgroundColor: C.white,
-    borderRadius: 20,
-    overflow: "hidden",
-    padding: 5,
-  },
-  locationRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: C.white,
-    borderRadius: 15,
-    padding: 13,
-    marginBottom: 10,
-    gap: 11,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  number: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: C.pale,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  smallBtn: {
-    backgroundColor: C.teal,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    borderRadius: 10,
-    alignSelf: "flex-start",
-    marginTop: 2,
-  },
-  smallBtnText: { color: C.white, fontSize: 11, fontWeight: "900" },
-  disabled: { backgroundColor: "#E9EEEB" },
-  disabledText: { color: "#718076" },
-
-  note: {
-    color: "#79663A",
-    backgroundColor: "#FFF8E8",
-    borderColor: "#F2E2B8",
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 11,
-    lineHeight: 17,
-    marginTop: 13,
-    marginBottom: 8,
-  },
-
-  menuIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: C.pale,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  subHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 22,
-    paddingTop: 20,
-    paddingBottom: 20,
-  },
-  backCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: C.white,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  backCircleText: { color: C.teal, fontSize: 32, lineHeight: 36 },
-  eyebrow: {
-    color: C.orange,
-    fontSize: 10,
-    fontWeight: "900",
-    letterSpacing: 1,
-    marginBottom: 4,
-  },
-  subTitle: { color: C.text, fontSize: 22, fontWeight: "900" },
-  visitorHero: {
-    backgroundColor: C.pale,
-    padding: 20,
-    borderRadius: 21,
-    marginBottom: 24,
-  },
-  body: { color: "#536259", fontSize: 13, lineHeight: 21, marginTop: 5 },
-  infoRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-    backgroundColor: C.white,
-    padding: 13,
-    borderRadius: 15,
-    marginBottom: 9,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  tip: {
-    backgroundColor: C.white,
-    padding: 14,
-    borderRadius: 15,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  detailImage: {
-    width: "100%",
-    height: 275,
-    backgroundColor: "#EAEAEA",
-  },
-  detailTitle: {
-    color: C.text,
-    fontSize: 27,
-    fontWeight: "900",
-    marginBottom: 4,
-  },
-  scientific: { color: C.muted, fontSize: 14, fontStyle: "italic" },
-  chip: {
-    alignSelf: "flex-start",
-    backgroundColor: C.pale,
-    color: C.teal,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    marginTop: 15,
-    overflow: "hidden",
-  },
-  primaryBtn: {
-    backgroundColor: C.teal,
-    borderRadius: 14,
-    paddingVertical: 15,
-    alignItems: "center",
-    marginTop: 24,
-  },
-  primaryBtnText: { color: C.white, fontSize: 14, fontWeight: "900" },
   animalImageContainer: {
     width: "100%",
     height: 120,
@@ -1233,17 +1112,6 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(28,43,35,0.15)",
-  },
-  animalCollectedBadge: {
-    position: "absolute",
-    top: 8,
-    right: 8,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: C.teal,
-    alignItems: "center",
-    justifyContent: "center",
   },
   missionIcon: {
     width: 48,

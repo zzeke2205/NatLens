@@ -1,16 +1,16 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
-    ActivityIndicator,
-    Image,
-    NativeScrollEvent,
-    NativeSyntheticEvent,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
-    useWindowDimensions,
+  ActivityIndicator,
+  Image,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
 } from "react-native";
 
 import { supabase } from "@/lib/supabase";
@@ -20,12 +20,16 @@ type Animal = {
   common_name: string;
   scientific_name: string;
   description: string | null;
-  habitat: string | null;
   diet: string | null;
   average_height: string | null;
   average_weight: string | null;
   conservation_status: string | null;
   cover_image_url: string | null;
+};
+
+type AnimalTag = {
+  name: string;
+  tag_type: "geographical_range" | "habitat_environment";
 };
 
 const C = {
@@ -48,6 +52,7 @@ export default function AnimalInfoScreen() {
   const pagerRef = useRef<ScrollView>(null);
 
   const [animal, setAnimal] = useState<Animal | null>(null);
+  const [animalTags, setAnimalTags] = useState<AnimalTag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState(0);
@@ -64,6 +69,7 @@ export default function AnimalInfoScreen() {
 
       setLoading(true);
       setError("");
+      setAnimalTags([]);
 
       const { data, error: queryError } = await supabase
         .from("species")
@@ -73,13 +79,12 @@ export default function AnimalInfoScreen() {
             common_name,
             scientific_name,
             description,
-            habitat,
             diet,
             average_height,
             average_weight,
             conservation_status,
             cover_image_url
-        `,
+          `,
         )
         .eq("id", id)
         .eq("is_published", true)
@@ -91,12 +96,43 @@ export default function AnimalInfoScreen() {
         console.error("Error loading animal:", queryError.message);
         setError("Unable to load animal information. Please try again.");
         setAnimal(null);
-      } else if (!data) {
+        setLoading(false);
+        return;
+      }
+
+      if (!data) {
         setError("This animal was not found or has not been published yet.");
         setAnimal(null);
+        setLoading(false);
+        return;
+      }
+
+      setAnimal(data as Animal);
+      setActiveTab(0);
+
+      const { data: tagData, error: tagQueryError } = await supabase
+        .from("species_habitat_tags")
+        .select("habitat_tags(name, tag_type)")
+        .eq("species_id", id);
+
+      if (!active) return;
+
+      if (tagQueryError) {
+        console.error("Error loading animal tags:", tagQueryError.message);
       } else {
-        setAnimal(data as Animal);
-        setActiveTab(0);
+        const assignments = (tagData ?? []) as unknown as {
+          habitat_tags: AnimalTag | AnimalTag[] | null;
+        }[];
+
+        const tags = assignments.flatMap((item) => {
+          if (!item.habitat_tags) return [];
+
+          return Array.isArray(item.habitat_tags)
+            ? item.habitat_tags
+            : [item.habitat_tags];
+        });
+
+        setAnimalTags(tags);
       }
 
       setLoading(false);
@@ -108,6 +144,14 @@ export default function AnimalInfoScreen() {
       active = false;
     };
   }, [id]);
+
+  const geographicalTags = animalTags.filter(
+    (tag) => tag.tag_type === "geographical_range",
+  );
+
+  const environmentTags = animalTags.filter(
+    (tag) => tag.tag_type === "habitat_environment",
+  );
 
   function selectTab(index: number) {
     setActiveTab(index);
@@ -193,9 +237,7 @@ export default function AnimalInfoScreen() {
                   style={styles.tab}
                   onPress={() => selectTab(index)}
                   accessibilityRole="tab"
-                  accessibilityState={{
-                    selected,
-                  }}
+                  accessibilityState={{ selected }}
                 >
                   <Text
                     style={[styles.tabText, selected && styles.activeTabText]}
@@ -251,15 +293,23 @@ export default function AnimalInfoScreen() {
             >
               <Text style={styles.pageTitle}>Habitat & Diet</Text>
 
-              {!animal.habitat?.trim() && !animal.diet?.trim() ? (
-                <EmptyMessage message="Habitat and diet information has not been added yet." />
-              ) : (
-                <>
-                  <InfoSection title="Natural habitat" value={animal.habitat} />
+              <TagSection
+                title="Geographical Range"
+                tags={geographicalTags}
+                emptyMessage="Geographical range information has not been added yet."
+              />
 
-                  <InfoSection title="Diet" value={animal.diet} />
-                </>
-              )}
+              <TagSection
+                title="Habitat Environment"
+                tags={environmentTags}
+                emptyMessage="Habitat environment information has not been added yet."
+              />
+
+              <InfoSection title="Diet" value={animal.diet} />
+
+              {!animal.diet?.trim() ? (
+                <EmptyMessage message="Diet information has not been added yet." />
+              ) : null}
             </ScrollView>
 
             {/* TAB 3: BIOLOGY */}
@@ -318,6 +368,34 @@ export default function AnimalInfoScreen() {
           </ScrollView>
         </>
       ) : null}
+    </View>
+  );
+}
+
+function TagSection({
+  title,
+  tags,
+  emptyMessage,
+}: {
+  title: string;
+  tags: AnimalTag[];
+  emptyMessage: string;
+}) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+
+      {tags.length === 0 ? (
+        <Text style={styles.emptyInlineText}>{emptyMessage}</Text>
+      ) : (
+        <View style={styles.tagContainer}>
+          {tags.map((tag, index) => (
+            <View key={`${tag.name}-${index}`} style={styles.tagChip}>
+              <Text style={styles.tagText}>{tag.name}</Text>
+            </View>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -482,12 +560,33 @@ const styles = StyleSheet.create({
     color: C.text,
     fontSize: 15,
     fontWeight: "800",
-    marginBottom: 7,
+    marginBottom: 10,
   },
   sectionBody: {
     color: "#536259",
     fontSize: 14,
     lineHeight: 22,
+  },
+  tagContainer: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  tagChip: {
+    backgroundColor: C.pale,
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  tagText: {
+    color: C.teal,
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  emptyInlineText: {
+    color: C.muted,
+    fontSize: 13,
+    lineHeight: 21,
   },
   emptyBox: {
     backgroundColor: C.white,

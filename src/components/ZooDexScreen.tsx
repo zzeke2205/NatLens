@@ -23,7 +23,6 @@ const C = {
   text: "#1C2B23",
   muted: "#8E9A94",
   border: "#E5EAE8",
-  green: "#52A66A",
 };
 
 type AnimalStatus = "discovered" | "locked";
@@ -52,28 +51,23 @@ const CATEGORY_COLORS: Record<
   },
 };
 
-const LOCKED_COLORS = {
-  background: "#E7E9EC",
-  text: "#5E646D",
-  secondary: "#737982",
-};
-
 type Animal = {
   id: string;
   name: string;
   scientific: string;
   image: string;
   status: AnimalStatus;
-  category: AnimalCategory;
-  habitat: string;
-  fact: string;
+  category: AnimalCategory | null;
+  environmentTags: string[];
 };
 
 const FILTERS: CollectionFilter[] = ["All", "Discovered", "Locked"];
 
 export default function ZooDexScreen() {
   const [activeFilter, setActiveFilter] = useState<CollectionFilter>("All");
+
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>("All");
+
   const [searchQuery, setSearchQuery] = useState("");
 
   const [animals, setAnimals] = useState<Animal[]>([]);
@@ -82,110 +76,158 @@ export default function ZooDexScreen() {
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    let isMounted = true;
+
     async function loadAnimals() {
       setLoading(true);
       setLoadError(null);
 
-      const {
-        data: { session },
-        error: sessionError,
-      } = await supabase.auth.getSession();
+      try {
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
 
-      if (sessionError) {
-        console.error("Failed to get session:", sessionError.message);
-        setLoadError("Unable to check your login session.");
-        setLoading(false);
-        return;
-      }
-
-      let discoveredIds = new Set<string>();
-
-      if (session) {
-        const { data: collection, error: collectionError } = await supabase
-          .from("user_species_collection")
-          .select("species_id")
-          .eq("user_id", session.user.id);
-
-        if (collectionError) {
-          console.error("Failed to load collection:", collectionError.message);
-          setLoadError("Unable to load your animal collection.");
-          setLoading(false);
-          return;
+        if (sessionError) {
+          throw new Error("Unable to check your login session.");
         }
 
-        discoveredIds = new Set(
-          (collection ?? []).map((item) => item.species_id),
+        let discoveredIds = new Set<string>();
+
+        if (session) {
+          const { data: collection, error: collectionError } = await supabase
+            .from("user_species_collection")
+            .select("species_id")
+            .eq("user_id", session.user.id);
+
+          if (collectionError) {
+            throw new Error("Unable to load your animal collection.");
+          }
+
+          discoveredIds = new Set(
+            (collection ?? []).map((item) => item.species_id),
+          );
+        }
+
+        // Load published species and relevant habitat tags concurrently.
+        const speciesPromise = supabase
+          .from("species")
+          .select(
+            `
+              id,
+              common_name,
+              scientific_name,
+              cover_image_url,
+              category:species_categories(name)
+            `,
+          )
+          .eq("is_published", true)
+          .order("common_name");
+
+        const tagsPromise =
+          discoveredIds.size > 0
+            ? supabase
+                .from("species_habitat_tags")
+                .select("species_id, habitat_tags!inner(name)")
+                .in("species_id", Array.from(discoveredIds))
+                .eq("habitat_tags.tag_type", "habitat_environment")
+            : Promise.resolve({ data: [], error: null });
+
+        const [
+          { data: speciesData, error: speciesError },
+          { data: tagData, error: tagError },
+        ] = await Promise.all([speciesPromise, tagsPromise]);
+
+        if (speciesError) {
+          throw new Error("Unable to load animals. Please try again.");
+        }
+
+        if (tagError) {
+          throw new Error("Unable to load animal habitat information.");
+        }
+
+        const environmentTagsBySpecies = new Map<string, string[]>();
+
+        (tagData ?? []).forEach((item: any) => {
+          const relatedTags = Array.isArray(item.habitat_tags)
+            ? item.habitat_tags
+            : item.habitat_tags
+              ? [item.habitat_tags]
+              : [];
+
+          const existing = environmentTagsBySpecies.get(item.species_id) ?? [];
+
+          relatedTags.forEach((tag: any) => {
+            existing.push(tag.name);
+          });
+
+          environmentTagsBySpecies.set(item.species_id, existing);
+        });
+
+        const mappedAnimals: Animal[] = (speciesData ?? []).map(
+          (species: any) => {
+            const categoryName = Array.isArray(species.category)
+              ? species.category[0]?.name
+              : species.category?.name;
+
+            const normalizedCategory = String(categoryName ?? "")
+              .trim()
+              .toLowerCase();
+
+            const validCategory: AnimalCategory | null =
+              normalizedCategory === "mammals"
+                ? "Mammal"
+                : normalizedCategory === "birds"
+                  ? "Bird"
+                  : normalizedCategory === "reptiles"
+                    ? "Reptile"
+                    : null;
+
+            const isDiscovered = discoveredIds.has(species.id);
+
+            return {
+              id: species.id,
+              name: species.common_name,
+              scientific: species.scientific_name,
+              image:
+                species.cover_image_url ??
+                "https://placehold.co/600x600?text=Animal",
+              status: isDiscovered ? "discovered" : "locked",
+              category: validCategory,
+              environmentTags: isDiscovered
+                ? (environmentTagsBySpecies.get(species.id) ?? [])
+                : [],
+            };
+          },
         );
+
+        if (isMounted) {
+          setAnimals(mappedAnimals);
+        }
+      } catch (error) {
+        console.error("Failed to load ZooDex:", error);
+
+        if (isMounted) {
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : "Something went wrong. Please try again.",
+          );
+          setAnimals([]);
+        }
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
       }
-
-      const { data, error } = await supabase
-        .from("species")
-        .select(
-          `
-          id,
-          common_name,
-          scientific_name,
-          habitat,
-          description,
-          cover_image_url,
-          category:species_categories(name)
-        `,
-        )
-        .eq("is_published", true)
-        .order("common_name");
-
-      if (error) {
-        console.error("Failed to load ZooDex animals:", error.message);
-        setLoadError("Unable to load animals. Please try again.");
-        setAnimals([]);
-        setLoading(false);
-        return;
-      }
-
-      const mappedAnimals: Animal[] = (data ?? []).map((species: any) => {
-        const categoryName = Array.isArray(species.category)
-          ? species.category[0]?.name
-          : species.category?.name;
-
-        const validCategory: AnimalCategory =
-          categoryName === "Bird" || categoryName === "Reptile"
-            ? categoryName
-            : "Mammal";
-
-        return {
-          id: species.id,
-          name: species.common_name,
-          scientific: species.scientific_name,
-          image:
-            species.cover_image_url ??
-            "https://placehold.co/600x600?text=Animal",
-          status: discoveredIds.has(species.id) ? "discovered" : "locked",
-          category: validCategory,
-          habitat: species.habitat ?? "Unknown habitat",
-          fact: species.description ?? "No description available yet.",
-        };
-      });
-
-      setAnimals(mappedAnimals);
-      setLoading(false);
     }
 
     loadAnimals();
+
+    return () => {
+      isMounted = false;
+    };
   }, [reloadKey]);
-
-  useEffect(() => {
-    async function checkSession() {
-      const {
-        data: { session },
-        error,
-      } = await supabase.auth.getSession();
-
-      console.log("NatLens session user:", session?.user?.id ?? null);
-      console.log("NatLens session error:", error?.message ?? null);
-    }
-
-    checkSession();
-  }, []);
 
   const discoveredCount = animals.filter(
     (animal) => animal.status === "discovered",
@@ -310,7 +352,6 @@ export default function ZooDexScreen() {
 
         <View style={s.sectionHeader}>
           <Text style={s.sectionTitle}>Animal Collection</Text>
-
           <Text style={s.animalCount}>{filteredAnimals.length} animals</Text>
         </View>
 
@@ -379,16 +420,9 @@ export default function ZooDexScreen() {
 
             <Pressable
               onPress={() => setReloadKey((previous) => previous + 1)}
-              style={{
-                backgroundColor: C.teal,
-                paddingHorizontal: 18,
-                paddingVertical: 10,
-                borderRadius: 20,
-              }}
+              style={s.retryButton}
             >
-              <Text style={{ color: C.white, fontWeight: "700" }}>
-                Try Again
-              </Text>
+              <Text style={s.retryButtonText}>Try Again</Text>
             </Pressable>
           </View>
         ) : filteredAnimals.length === 0 ? (
@@ -401,9 +435,13 @@ export default function ZooDexScreen() {
               const isDiscovered = animal.status === "discovered";
 
               const colors =
-                animal.status === "discovered"
+                isDiscovered && animal.category
                   ? CATEGORY_COLORS[animal.category]
-                  : LOCKED_COLORS;
+                  : {
+                      background: "#E7E9EC",
+                      text: "#5E646D",
+                      secondary: "#737982",
+                    };
 
               return (
                 <Pressable
@@ -462,6 +500,12 @@ export default function ZooDexScreen() {
                     >
                       {isDiscovered ? animal.scientific : "Scan to unlock"}
                     </Text>
+
+                    {isDiscovered && animal.environmentTags.length > 0 && (
+                      <Text style={s.habitatTags} numberOfLines={2}>
+                        {animal.environmentTags.join(" · ")}
+                      </Text>
+                    )}
                   </View>
                 </Pressable>
               );
@@ -668,12 +712,10 @@ const s = StyleSheet.create({
   },
   animalCard: {
     width: "48%",
-    backgroundColor: C.white,
     borderRadius: 15,
     padding: 9,
     overflow: "hidden",
     borderWidth: 1.5,
-    borderColor: C.green,
   },
   pressedCard: {
     opacity: 0.8,
@@ -715,18 +757,30 @@ const s = StyleSheet.create({
     paddingBottom: 5,
   },
   animalName: {
-    color: C.text,
     fontSize: 13,
     fontWeight: "800",
   },
-  lockedText: {
-    color: C.muted,
-  },
   animalStatus: {
-    color: C.teal,
     fontSize: 11,
     fontWeight: "700",
     marginTop: 5,
+  },
+  habitatTags: {
+    color: "#52645C",
+    fontSize: 10,
+    fontWeight: "600",
+    marginTop: 6,
+    lineHeight: 15,
+  },
+  retryButton: {
+    backgroundColor: C.teal,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  retryButtonText: {
+    color: C.white,
+    fontWeight: "700",
   },
   bottomSpacing: {
     height: 25,
