@@ -3,17 +3,17 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    Image,
-    Modal,
-    Pressable,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  Image,
+  Modal,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 type UserProfile = {
@@ -33,6 +33,25 @@ type Cosmetic = {
   description: string | null;
   image_url: string | null;
   cosmetic_type: "avatar" | "frame";
+  is_active: boolean;
+  unlock_method:
+    | "species"
+    | "category"
+    | "species_count"
+    | "mission_count"
+    | "redemption"
+    | "admin";
+  unlock_species_id: string | null;
+  unlock_category_id: string | null;
+  unlock_value: number | null;
+};
+
+type CosmeticProgress = {
+  label: string;
+  current: number;
+  total: number;
+  showBar: boolean;
+  ratio: number;
 };
 
 type Badge = {
@@ -41,6 +60,8 @@ type Badge = {
   description: string | null;
   image_url: string | null;
   requirement_description: string | null;
+  criterion_type: string | null;
+  criterion_value: number | null;
 };
 
 type ShowcasedBadge = {
@@ -51,12 +72,21 @@ type ShowcasedBadge = {
 export default function ProfileScreen() {
   const [cosmetics, setCosmetics] = useState<Cosmetic[]>([]);
   const [ownedCosmeticIds, setOwnedCosmeticIds] = useState<string[]>([]);
+  const [cosmeticProgress, setCosmeticProgress] = useState<
+    Record<string, CosmeticProgress>
+  >({});
 
   const [equippedAvatarId, setEquippedAvatarId] = useState<string | null>(null);
   const [equippedFrameId, setEquippedFrameId] = useState<string | null>(null);
 
   const [badges, setBadges] = useState<Badge[]>([]);
   const [ownedBadgeIds, setOwnedBadgeIds] = useState<string[]>([]);
+  const [badgeProgress, setBadgeProgress] = useState<
+    Record<
+      string,
+      { current: number; total: number; ratio: number; label: string }
+    >
+  >({});
   const [showcasedBadges, setShowcasedBadges] = useState<ShowcasedBadge[]>([]);
 
   const [equipping, setEquipping] = useState(false);
@@ -102,12 +132,14 @@ export default function ProfileScreen() {
 
           if (profileError) throw profileError;
 
-          const { count: animals, error: animalError } = await supabase
+          const { data: collectionData, error: animalError } = await supabase
             .from("user_species_collection")
-            .select("*", { count: "exact", head: true })
+            .select("species_id")
             .eq("user_id", user.id);
 
           if (animalError) throw animalError;
+
+          const animals = collectionData?.length ?? 0;
 
           const { count: missions, error: missionError } = await supabase
             .from("user_missions")
@@ -117,13 +149,45 @@ export default function ProfileScreen() {
 
           if (missionError) throw missionError;
 
+          // Load completed mission IDs for badge progress.
+          const { data: completedMissionData, error: completedMissionError } =
+            await supabase
+              .from("user_missions")
+              .select("mission_id")
+              .eq("user_id", user.id)
+              .eq("is_completed", true);
+
+          if (completedMissionError) throw completedMissionError;
+
           const { data: cosmeticData, error: cosmeticError } = await supabase
             .from("cosmetics")
-            .select("id, name, description, image_url, cosmetic_type")
-            .eq("is_active", true)
+            .select(
+              "id, name, description, image_url, cosmetic_type, is_active, unlock_method, unlock_species_id, unlock_category_id, unlock_value",
+            )
             .order("name");
 
           if (cosmeticError) throw cosmeticError;
+
+          // Load the published animal and category data used by unlock progress.
+          const { data: speciesData, error: speciesError } = await supabase
+            .from("species")
+            .select("id, common_name, category_id")
+            .eq("is_published", true);
+
+          if (speciesError) throw speciesError;
+
+          const { data: categoryData, error: categoryError } = await supabase
+            .from("species_categories")
+            .select("id, name");
+
+          if (categoryError) throw categoryError;
+
+          const { data: rewardData, error: rewardError } = await supabase
+            .from("rewards")
+            .select("cosmetic_id, name, token_cost, is_active")
+            .not("cosmetic_id", "is", null);
+
+          if (rewardError) throw rewardError;
 
           const { data: ownershipData, error: ownershipError } = await supabase
             .from("user_cosmetics")
@@ -142,7 +206,17 @@ export default function ProfileScreen() {
 
           const { data: badgeData, error: badgeError } = await supabase
             .from("badges")
-            .select("id, name, description, image_url, requirement_description")
+            .select(
+              `
+                id,
+                name,
+                description,
+                image_url,
+                requirement_description,
+                criterion_type,
+                criterion_value
+              `,
+            )
             .order("name");
 
           if (badgeError) throw badgeError;
@@ -164,16 +238,270 @@ export default function ProfileScreen() {
           if (showcasedError) throw showcasedError;
 
           if (isMounted) {
-            setProfile(profileData);
-            setCosmetics((cosmeticData ?? []) as Cosmetic[]);
-            setOwnedCosmeticIds(
-              (ownershipData ?? []).map((item) => item.cosmetic_id),
+            const loadedCosmetics = (cosmeticData ?? []) as Cosmetic[];
+            const ownedIds = (ownershipData ?? []).map(
+              (item) => item.cosmetic_id,
             );
+            const collectedSpeciesIds = new Set(
+              (collectionData ?? []).map((item) => item.species_id),
+            );
+            const publishedSpecies = speciesData ?? [];
+            const speciesById = new Map(
+              publishedSpecies.map((species) => [species.id, species] as const),
+            );
+            const categoryNames = new Map(
+              (categoryData ?? []).map(
+                (category) => [category.id, category.name] as const,
+              ),
+            );
+            const collectedCategoryIds = new Set(
+              publishedSpecies
+                .filter((species) => collectedSpeciesIds.has(species.id))
+                .map((species) => species.category_id)
+                .filter((id): id is string => Boolean(id)),
+            );
+
+            const completedMissionIds = new Set(
+              (completedMissionData ?? []).map((mission) => mission.mission_id),
+            );
+
+            const uniqueSpeciesCount = collectedSpeciesIds.size;
+            const uniqueMissionCount = completedMissionIds.size;
+            const uniqueCategoryCount = collectedCategoryIds.size;
+
+            const progressByBadge: Record<
+              string,
+              { current: number; total: number; ratio: number; label: string }
+            > = {};
+
+            (badgeData ?? []).forEach((badge) => {
+              const isOwned = (badgeOwnershipData ?? []).some(
+                (owned) => owned.badge_id === badge.id,
+              );
+
+              if (isOwned) {
+                progressByBadge[badge.id] = {
+                  current: 1,
+                  total: 1,
+                  ratio: 1,
+                  label: "Unlocked",
+                };
+                return;
+              }
+
+              let current = 0;
+              let total = 0;
+
+              switch (badge.criterion_type) {
+                case "species_count":
+                  current = uniqueSpeciesCount;
+                  total = badge.criterion_value ?? 0;
+                  break;
+
+                case "mission_count":
+                  current = uniqueMissionCount;
+                  total = badge.criterion_value ?? 0;
+                  break;
+
+                case "category_count":
+                  current = uniqueCategoryCount;
+                  total = badge.criterion_value ?? 0;
+                  break;
+
+                default:
+                  progressByBadge[badge.id] = {
+                    current: 0,
+                    total: 0,
+                    ratio: 0,
+                    label:
+                      badge.requirement_description || "Special achievement",
+                  };
+                  return;
+              }
+
+              progressByBadge[badge.id] = {
+                current: Math.min(current, total),
+                total,
+                ratio: total > 0 ? Math.min(current / total, 1) : 0,
+                label: `${Math.min(current, total)}/${total}`,
+              };
+            });
+            const rewardByCosmeticId = new Map(
+              (rewardData ?? []).map(
+                (reward) => [reward.cosmetic_id, reward] as const,
+              ),
+            );
+            const categoryTotals = new Map<string, number>();
+            const categoryCollected = new Map<string, number>();
+
+            publishedSpecies.forEach((species) => {
+              if (!species.category_id) return;
+
+              categoryTotals.set(
+                species.category_id,
+                (categoryTotals.get(species.category_id) ?? 0) + 1,
+              );
+
+              if (collectedSpeciesIds.has(species.id)) {
+                categoryCollected.set(
+                  species.category_id,
+                  (categoryCollected.get(species.category_id) ?? 0) + 1,
+                );
+              }
+            });
+
+            const progressByCosmetic: Record<string, CosmeticProgress> = {};
+
+            loadedCosmetics.forEach((cosmetic) => {
+              if (ownedIds.includes(cosmetic.id)) {
+                progressByCosmetic[cosmetic.id] = {
+                  label: "Unlocked",
+                  current: 1,
+                  total: 1,
+                  showBar: false,
+                  ratio: 1,
+                };
+                return;
+              }
+
+              if (!cosmetic.is_active) {
+                progressByCosmetic[cosmetic.id] = {
+                  label: "Currently unavailable",
+                  current: 0,
+                  total: 0,
+                  showBar: false,
+                  ratio: 0,
+                };
+                return;
+              }
+
+              if (
+                cosmetic.unlock_method === "species" &&
+                cosmetic.unlock_species_id
+              ) {
+                const requiredSpecies = speciesById.get(
+                  cosmetic.unlock_species_id,
+                );
+                const isCollected = collectedSpeciesIds.has(
+                  cosmetic.unlock_species_id,
+                );
+                progressByCosmetic[cosmetic.id] = {
+                  label: requiredSpecies
+                    ? `${requiredSpecies.common_name} · ${isCollected ? 1 : 0}/1`
+                    : "Required animal unavailable",
+                  current: isCollected ? 1 : 0,
+                  total: 1,
+                  showBar: Boolean(requiredSpecies),
+                  ratio: isCollected ? 1 : 0,
+                };
+                return;
+              }
+
+              if (
+                cosmetic.unlock_method === "category" &&
+                cosmetic.unlock_category_id
+              ) {
+                const categoryId = cosmetic.unlock_category_id;
+                const total = categoryTotals.get(categoryId) ?? 0;
+                const current = categoryCollected.get(categoryId) ?? 0;
+                const categoryName =
+                  categoryNames.get(categoryId) ?? "Animal category";
+
+                progressByCosmetic[cosmetic.id] = {
+                  label:
+                    total > 0
+                      ? `${categoryName} · ${current}/${total}`
+                      : `${categoryName} · No published animals`,
+                  current,
+                  total,
+                  showBar: total > 0,
+                  ratio: total > 0 ? current / total : 0,
+                };
+                return;
+              }
+
+              if (cosmetic.unlock_method === "species_count") {
+                const total = cosmetic.unlock_value ?? 0;
+                const current = Math.min(uniqueSpeciesCount, total);
+
+                progressByCosmetic[cosmetic.id] = {
+                  label:
+                    total > 0
+                      ? `Collect ${total} different species · ${current}/${total}`
+                      : "Collection requirement unavailable",
+                  current,
+                  total,
+                  showBar: total > 0,
+                  ratio: total > 0 ? current / total : 0,
+                };
+                return;
+              }
+
+              if (cosmetic.unlock_method === "mission_count") {
+                const total = cosmetic.unlock_value ?? 0;
+                const current = Math.min(uniqueMissionCount, total);
+
+                progressByCosmetic[cosmetic.id] = {
+                  label:
+                    total > 0
+                      ? `Complete ${total} different missions · ${current}/${total}`
+                      : "Mission requirement unavailable",
+                  current,
+                  total,
+                  showBar: total > 0,
+                  ratio: total > 0 ? current / total : 0,
+                };
+                return;
+              }
+
+              if (cosmetic.unlock_method === "redemption") {
+                const reward = rewardByCosmeticId.get(cosmetic.id);
+
+                if (!reward || !reward.is_active) {
+                  progressByCosmetic[cosmetic.id] = {
+                    label: "Redemption currently unavailable",
+                    current: 0,
+                    total: 0,
+                    showBar: false,
+                    ratio: 0,
+                  };
+                  return;
+                }
+
+                const cost = Math.max(0, reward.token_cost ?? 0);
+                const current = Math.min(profileData.token_balance ?? 0, cost);
+                progressByCosmetic[cosmetic.id] = {
+                  label:
+                    cost > 0
+                      ? `${reward.name} · ${current}/${cost} tokens`
+                      : `${reward.name} · Available to redeem`,
+                  current,
+                  total: cost,
+                  showBar: cost > 0,
+                  ratio: cost > 0 ? current / cost : 1,
+                };
+                return;
+              }
+
+              progressByCosmetic[cosmetic.id] = {
+                label: "Staff unlock",
+                current: 0,
+                total: 0,
+                showBar: false,
+                ratio: 0,
+              };
+            });
+
+            setProfile(profileData);
+            setCosmetics(loadedCosmetics);
+            setOwnedCosmeticIds(ownedIds);
+            setCosmeticProgress(progressByCosmetic);
 
             setEquippedAvatarId(equipmentData?.equipped_avatar_id ?? null);
             setEquippedFrameId(equipmentData?.equipped_frame_id ?? null);
 
             setBadges((badgeData ?? []) as Badge[]);
+            setBadgeProgress(progressByBadge);
             setOwnedBadgeIds(
               (badgeOwnershipData ?? []).map((item) => item.badge_id),
             );
@@ -530,6 +858,34 @@ export default function ProfileScreen() {
                       "An achievement badge."}
                   </Text>
 
+                  {badgeProgress[item.id] && (
+                    <View style={styles.progressContainer}>
+                      <Text style={styles.progressLabel}>
+                        {badgeProgress[item.id].label === "Unlocked"
+                          ? "Unlocked"
+                          : badgeProgress[item.id].total > 0
+                            ? `${badgeProgress[item.id].label} completed`
+                            : badgeProgress[item.id].label}
+                      </Text>
+
+                      {badgeProgress[item.id].label !== "Unlocked" &&
+                        badgeProgress[item.id].total > 0 && (
+                          <View style={styles.progressTrack}>
+                            <View
+                              style={[
+                                styles.progressFill,
+                                {
+                                  width: `${Math.round(
+                                    badgeProgress[item.id].ratio * 100,
+                                  )}%`,
+                                },
+                              ]}
+                            />
+                          </View>
+                        )}
+                    </View>
+                  )}
+
                   <TouchableOpacity
                     style={[
                       styles.equipButton,
@@ -638,6 +994,28 @@ export default function ProfileScreen() {
               <Text style={styles.cosmeticDescription}>
                 {item.description || "A NatLens collectible."}
               </Text>
+
+              {cosmeticProgress[item.id] && (
+                <View style={styles.progressContainer}>
+                  <Text style={styles.progressLabel}>
+                    {cosmeticProgress[item.id].label}
+                  </Text>
+                  {cosmeticProgress[item.id].showBar && (
+                    <View style={styles.progressTrack}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          {
+                            width: `${Math.round(
+                              cosmeticProgress[item.id].ratio * 100,
+                            )}%`,
+                          },
+                        ]}
+                      />
+                    </View>
+                  )}
+                </View>
+              )}
 
               <TouchableOpacity
                 style={[
@@ -1193,6 +1571,29 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 5,
     lineHeight: 16,
+  },
+  progressContainer: {
+    width: "100%",
+    marginTop: 10,
+  },
+  progressLabel: {
+    fontSize: 10,
+    color: "#66756A",
+    textAlign: "center",
+    lineHeight: 15,
+  },
+  progressTrack: {
+    width: "100%",
+    height: 6,
+    borderRadius: 4,
+    backgroundColor: "#DDE5DE",
+    overflow: "hidden",
+    marginTop: 6,
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: 4,
+    backgroundColor: "#34857B",
   },
   equipButton: {
     backgroundColor: "#2E8B57",

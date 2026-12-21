@@ -38,6 +38,19 @@ const managementItems = [
     route: "/staff/rewards" as const,
   },
   {
+    title: "Cosmetic Management",
+    description: "Manage avatars, frames and cosmetic unlock requirements.",
+    icon: "🎨",
+    route: "/staff/cosmetics" as const,
+  },
+  {
+    title: "Badge Management",
+    description:
+      "Manage achievement badges, unlock criteria and visitor awards.",
+    icon: "🏅",
+    route: "/staff/badges" as const,
+  },
+  {
     title: "Redemption Management",
     description: "Review and process visitor reward redemptions.",
     icon: "🎟️",

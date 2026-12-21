@@ -46,6 +46,7 @@ type MapLocation = {
     species: {
       id: string;
       common_name: string;
+      is_published: boolean;
     } | null;
   }[];
 };
@@ -121,9 +122,10 @@ export default function MapScreen() {
           longitude,
           species_locations (
             species (
-              id,
-              common_name
-            )
+  id,
+  common_name,
+  is_published
+)
           )
         `,
         )
@@ -138,7 +140,19 @@ export default function MapScreen() {
         return;
       }
 
-      setLocations((data ?? []) as MapLocation[]);
+      const visibleLocations = (data ?? []).filter((location: MapLocation) => {
+        // Always keep active facilities.
+        if (location.location_type !== "animal_exhibit") {
+          return true;
+        }
+
+        // Only show animal exhibits linked to published species.
+        return location.species_locations?.some(
+          (item) => item.species?.is_published === true,
+        );
+      });
+
+      setLocations(visibleLocations);
       setLoading(false);
     };
 

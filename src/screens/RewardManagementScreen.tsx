@@ -22,6 +22,14 @@ type Reward = {
   stock_quantity: number;
   is_active: boolean;
   created_at: string;
+  cosmetic_id: string | null;
+};
+
+type Cosmetic = {
+  id: string;
+  name: string;
+  cosmetic_type: "avatar" | "frame";
+  unlock_method: string;
 };
 
 type RewardForm = {
@@ -31,6 +39,7 @@ type RewardForm = {
   token_cost: string;
   stock_quantity: string;
   is_active: boolean;
+  cosmetic_id: string | null;
 };
 
 const emptyForm: RewardForm = {
@@ -40,6 +49,7 @@ const emptyForm: RewardForm = {
   token_cost: "",
   stock_quantity: "",
   is_active: true,
+  cosmetic_id: null,
 };
 
 export default function RewardManagementScreen() {
@@ -47,6 +57,7 @@ export default function RewardManagementScreen() {
   const [saving, setSaving] = useState(false);
   const [isStaff, setIsStaff] = useState(false);
   const [rewards, setRewards] = useState<Reward[]>([]);
+  const [cosmetics, setCosmetics] = useState<Cosmetic[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<RewardForm>(emptyForm);
@@ -68,6 +79,7 @@ export default function RewardManagementScreen() {
 
     setIsStaff(true);
     await loadRewards();
+    await loadCosmetics();
     setLoading(false);
   };
 
@@ -83,6 +95,21 @@ export default function RewardManagementScreen() {
     }
 
     setRewards(data ?? []);
+  };
+
+  const loadCosmetics = async () => {
+    const { data, error } = await supabase
+      .from("cosmetics")
+      .select("id, name, cosmetic_type, unlock_method")
+      .eq("unlock_method", "redemption")
+      .order("name");
+
+    if (error) {
+      Alert.alert("Error", error.message);
+      return;
+    }
+
+    setCosmetics(data ?? []);
   };
 
   const updateField = (field: keyof RewardForm, value: string | boolean) => {
@@ -108,6 +135,7 @@ export default function RewardManagementScreen() {
       token_cost: String(reward.token_cost),
       stock_quantity: String(reward.stock_quantity),
       is_active: reward.is_active,
+      cosmetic_id: reward.cosmetic_id ?? null,
     });
 
     setShowForm(true);
@@ -147,6 +175,27 @@ export default function RewardManagementScreen() {
       return;
     }
 
+    if (form.cosmetic_id) {
+      const { data: existingReward, error: duplicateError } = await supabase
+        .from("rewards")
+        .select("id")
+        .eq("cosmetic_id", form.cosmetic_id)
+        .maybeSingle();
+
+      if (duplicateError) {
+        Alert.alert("Error", duplicateError.message);
+        return;
+      }
+
+      if (existingReward && existingReward.id !== editingId) {
+        Alert.alert(
+          "Duplicate Cosmetic",
+          "This cosmetic already has a redemption reward.",
+        );
+        return;
+      }
+    }
+
     setSaving(true);
 
     const payload = {
@@ -156,6 +205,7 @@ export default function RewardManagementScreen() {
       token_cost: tokenCost,
       stock_quantity: stockQuantity,
       is_active: form.is_active,
+      cosmetic_id: form.cosmetic_id || null,
     };
 
     const result = editingId
@@ -240,6 +290,50 @@ export default function RewardManagementScreen() {
               value={form.name}
               onChange={(v) => updateField("name", v)}
             />
+
+            {cosmetics.length > 0 && (
+              <View style={styles.field}>
+                <Text style={styles.label}>Linked Cosmetic (Optional)</Text>
+
+                <TouchableOpacity
+                  style={styles.cancelButton}
+                  onPress={() => updateField("cosmetic_id", "")}
+                >
+                  <Text style={styles.cancelText}>No Cosmetic</Text>
+                </TouchableOpacity>
+
+                {cosmetics.map((cosmetic) => (
+                  <TouchableOpacity
+                    key={cosmetic.id}
+                    style={[
+                      styles.cancelButton,
+                      form.cosmetic_id === cosmetic.id && {
+                        backgroundColor: "#34857B",
+                      },
+                    ]}
+                    onPress={() => {
+                      setForm((prev) => ({
+                        ...prev,
+                        cosmetic_id: cosmetic.id,
+                        name: cosmetic.name,
+                      }));
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color:
+                          form.cosmetic_id === cosmetic.id
+                            ? "#FFFFFF"
+                            : "#34857B",
+                        fontWeight: "800",
+                      }}
+                    >
+                      {cosmetic.name} ({cosmetic.cosmetic_type})
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
 
             <Field
               label="Description"

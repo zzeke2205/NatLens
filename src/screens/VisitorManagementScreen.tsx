@@ -1,15 +1,15 @@
 import { supabase } from "@/lib/supabase";
 import { useEffect, useMemo, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 type Visitor = {
@@ -106,12 +106,12 @@ export default function VisitorManagementScreen() {
           .from("user_species_collection")
           .select(
             `
-  species_id,
-  discovered_at,
-  species (
-    common_name
-  )
-`,
+              species_id,
+              discovered_at,
+              species (
+                common_name
+              )
+            `,
           )
           .eq("user_id", visitor.id)
           .order("discovered_at", { ascending: false }),
