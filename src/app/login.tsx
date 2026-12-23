@@ -1,28 +1,179 @@
+import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { Href, router } from "expo-router";
-import { useState } from "react";
+import { StatusBar } from "expo-status-bar";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
+  StyleProp,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
+  ViewStyle,
 } from "react-native";
+
+import { SafeAreaView } from "react-native-safe-area-context";
+import Svg, { G, Path } from "react-native-svg";
 
 import { supabase } from "@/lib/supabase";
 
 const COLORS = {
-  primaryTeal: "#389390",
+  primaryTeal: "#34857B",
   primaryGreen: "#66C07D",
-  textDarkTeal: "#2A7471",
-  textLightGreen: "#4CA56A",
+  textDark: "#1C2B23",
+  textSecondary: "#718078",
   accentRed: "#F04D2D",
+  errorRed: "#E22B41",
+  background: "#F1FAF4",
   white: "#FFFFFF",
-  background: "#FFFFFF",
+  border: "#DCE5E1",
+  placeholder: "#A0ACA6",
+  leaf: "#8FD0AC",
+  lock: "#D6B47C",
 };
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type FieldName = "username" | "email" | "password" | "confirm";
+type FieldStatus = "default" | "valid" | "invalid" | "checking";
+type UsernameResult = "available" | "taken" | "unknown";
+
+function LeafFan({
+  angles,
+  style,
+}: {
+  angles: number[];
+  style: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View style={[styles.leafFan, style]}>
+      <Svg width={220} height={220} viewBox="-110 -110 220 220">
+        {angles.map((angle) => (
+          <G key={angle} rotation={angle}>
+            <Path
+              d="M8 0 C32 -20 76 -17 108 0 C76 17 32 20 8 0 Z"
+              fill={COLORS.leaf}
+              opacity={0.5}
+            />
+            <Path d="M10 0 L100 0" stroke={COLORS.background} strokeWidth={1} />
+          </G>
+        ))}
+      </Svg>
+    </View>
+  );
+}
+
+// Fades its content in whenever it is mounted
+function FadeIn({ children }: { children: ReactNode }) {
+  const opacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(opacity, {
+      toValue: 1,
+      duration: 180,
+      useNativeDriver: true,
+    }).start();
+  }, [opacity]);
+
+  return <Animated.View style={{ opacity }}>{children}</Animated.View>;
+}
+
+// Input border, status icon, shake and message
+function InputBox({
+  focused,
+  status,
+  message,
+  shake,
+  children,
+  trailing,
+}: {
+  focused: boolean;
+  status: FieldStatus;
+  message?: string;
+  shake: Animated.Value;
+  children: ReactNode;
+  trailing?: ReactNode;
+}) {
+  const focus = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(focus, {
+      toValue: focused ? 1 : 0,
+      duration: 180,
+      useNativeDriver: false,
+    }).start();
+  }, [focused, focus]);
+
+  const invalid = status === "invalid";
+  const restingColor = invalid
+    ? COLORS.errorRed
+    : status === "valid"
+      ? COLORS.primaryGreen
+      : COLORS.border;
+
+  const borderColor = focus.interpolate({
+    inputRange: [0, 1],
+    outputRange: [restingColor, invalid ? COLORS.errorRed : COLORS.primaryTeal],
+  });
+
+  return (
+    <Animated.View style={{ transform: [{ translateX: invalid ? shake : 0 }] }}>
+      <Animated.View style={[styles.inputWrapper, { borderColor }]}>
+        {children}
+
+        {status === "checking" && (
+          <ActivityIndicator size="small" color={COLORS.primaryTeal} />
+        )}
+        {(status === "valid" || invalid) && (
+          <Feather
+            name={invalid ? "alert-circle" : "check-circle"}
+            size={19}
+            color={invalid ? COLORS.errorRed : COLORS.primaryTeal}
+            style={styles.statusIcon}
+          />
+        )}
+
+        {trailing}
+      </Animated.View>
+
+      {!!message && (
+        <FadeIn key={message}>
+          <Text
+            style={[styles.message, invalid && styles.errorMessage]}
+            accessibilityLiveRegion="polite"
+          >
+            {message}
+          </Text>
+        </FadeIn>
+      )}
+    </Animated.View>
+  );
+}
+
+function Requirement({ met, label }: { met: boolean; label: string }) {
+  const color = met ? COLORS.primaryTeal : COLORS.textSecondary;
+
+  return (
+    <FadeIn key={String(met)}>
+      <View style={styles.requirement}>
+        <Feather
+          name={met ? "check-circle" : "circle"}
+          size={15}
+          color={color}
+        />
+        <Text style={[styles.requirementText, { color }]}>{label}</Text>
+      </View>
+    </FadeIn>
+  );
+}
 
 export default function LoginScreen() {
   const [isSignUp, setIsSignUp] = useState(false);
@@ -31,43 +182,172 @@ export default function LoginScreen() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [sendingResetEmail, setSendingResetEmail] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [focused, setFocused] = useState<FieldName | null>(null);
+  const [touched, setTouched] = useState<Partial<Record<FieldName, boolean>>>(
+    {},
+  );
+  const [submitted, setSubmitted] = useState(false);
+  const [usernameCheck, setUsernameCheck] = useState<{
+    name: string;
+    result: UsernameResult;
+  } | null>(null);
+  const [recheck, setRecheck] = useState(0);
+  const submitting = useRef(false);
+  const shake = useRef(new Animated.Value(0)).current;
+  const { width } = useWindowDimensions();
 
-  async function handleAuth() {
-    const cleanEmail = email.trim().toLowerCase();
+  const cleanUsername = username.trim().toLowerCase();
+  const cleanEmail = email.trim().toLowerCase();
 
-    if (isSignUp) {
-      if (!username.trim() || !cleanEmail || !password || !confirmPassword) {
-        Alert.alert("Missing information", "Please fill in all fields.");
-        return;
-      }
-
-      if (password !== confirmPassword) {
-        Alert.alert(
-          "Passwords do not match",
-          "Please re-type your password correctly.",
-        );
-        return;
-      }
-    } else {
-      if (!cleanEmail || !password) {
-        Alert.alert(
-          "Missing information",
-          "Please enter your email and password.",
-        );
-        return;
-      }
-    }
-
-    if (password.length < 6) {
-      Alert.alert(
-        "Invalid password",
-        "Password must be at least 6 characters.",
-      );
+  // Debounced username availability check using the profiles table
+  useEffect(() => {
+    if (!isSignUp || cleanUsername.length < 3 || cleanUsername.length > 30) {
       return;
     }
 
+    let cancelled = false;
+
+    const timer = setTimeout(async () => {
+      let result: UsernameResult = "unknown";
+
+      try {
+        const { data, error } = await supabase.rpc("is_username_available", {
+          p_username: cleanUsername,
+        });
+
+        if (error) throw error;
+
+        result = data ? "available" : "taken";
+      } catch (error) {
+        console.log("Username check failed:", error);
+      }
+
+      if (!cancelled) {
+        setUsernameCheck({
+          name: cleanUsername,
+          result,
+        });
+      }
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isSignUp, cleanUsername, recheck]);
+
+  // Validation
+  const usernameLengthValid =
+    cleanUsername.length >= 3 && cleanUsername.length <= 30;
+
+  const usernameState =
+    !cleanUsername || !usernameLengthValid
+      ? "idle"
+      : usernameCheck?.name === cleanUsername
+        ? usernameCheck.result
+        : "checking";
+
+  const emailValid = EMAIL_REGEX.test(cleanEmail);
+  const hasLength = password.length >= 8;
+  const hasNumber = /\d/.test(password);
+  const hasSpecial = /[^A-Za-z0-9\s]/.test(password);
+  const passwordValid = hasLength && hasNumber && hasSpecial;
+  const passwordsMatch = !!confirmPassword && password === confirmPassword;
+
+  const canRegister =
+    usernameState === "available" &&
+    emailValid &&
+    passwordValid &&
+    passwordsMatch;
+
+  // Errors appear only after a field was left or a submit was attempted
+  const show = (field: FieldName) => submitted || !!touched[field];
+
+  const usernameError =
+    !cleanUsername && show("username")
+      ? "Please enter a username."
+      : cleanUsername.length > 0 && cleanUsername.length < 3 && show("username")
+        ? "Username must be at least 3 characters."
+        : usernameState === "taken"
+          ? "That username is already taken."
+          : usernameState === "unknown"
+            ? "Couldn't verify username availability. Please try again."
+            : "";
+
+  const usernameStatus: FieldStatus = usernameError
+    ? "invalid"
+    : usernameState === "checking"
+      ? "checking"
+      : usernameState === "available"
+        ? "valid"
+        : "default";
+
+  const usernameMessage =
+    usernameError ||
+    (usernameState === "checking"
+      ? "Checking availability..."
+      : usernameState === "available"
+        ? "Username is available."
+        : "");
+
+  const emailError =
+    !emailValid && show("email")
+      ? cleanEmail
+        ? "Please enter a valid email address."
+        : "Please enter your email."
+      : "";
+
+  const passwordError = isSignUp
+    ? !passwordValid && show("password")
+      ? "Please meet all the requirements below."
+      : ""
+    : !password && submitted
+      ? "Please enter your password."
+      : "";
+
+  const mismatchVisible =
+    !passwordsMatch &&
+    (show("confirm") ||
+      (!!confirmPassword && !password.startsWith(confirmPassword)));
+  const confirmError = mismatchVisible
+    ? confirmPassword
+      ? "Passwords do not match."
+      : "Please re-type your password."
+    : "";
+
+  function handleBlur(field: FieldName) {
+    setFocused(null);
+    setTouched((previous) => ({ ...previous, [field]: true }));
+  }
+
+  function shakeInvalidFields() {
+    shake.setValue(0);
+    Animated.sequence(
+      [6, -6, 4, -4, 0].map((toValue) =>
+        Animated.timing(shake, {
+          toValue,
+          duration: 50,
+          useNativeDriver: true,
+        }),
+      ),
+    ).start();
+  }
+
+  async function handleAuth() {
+    if (submitting.current) return;
+
+    const formValid = isSignUp ? canRegister : emailValid && !!password;
+
+    if (!formValid) {
+      setSubmitted(true);
+      shakeInvalidFields();
+      return;
+    }
+
+    submitting.current = true;
     setLoading(true);
 
     try {
@@ -77,7 +357,7 @@ export default function LoginScreen() {
           password,
           options: {
             data: {
-              username: username.trim(),
+              username: cleanUsername,
             },
           },
         });
@@ -95,6 +375,8 @@ export default function LoginScreen() {
           setIsSignUp(false);
           setPassword("");
           setConfirmPassword("");
+          setTouched({});
+          setSubmitted(false);
         } else {
           Alert.alert("Welcome to NatLens!", "Your account is ready.");
 
@@ -126,232 +408,465 @@ export default function LoginScreen() {
         }
       }
     } catch (error) {
-      const message =
+      let message =
         error instanceof Error ? error.message : "Something went wrong.";
+
+      if (isSignUp) {
+        const lowerMessage = message.toLowerCase();
+
+        if (
+          lowerMessage.includes("already registered") ||
+          lowerMessage.includes("user already exists") ||
+          lowerMessage.includes("email_exists")
+        ) {
+          message = "This email is already registered. Please sign in instead.";
+        } else if (message.includes("Database error saving new user")) {
+          message =
+            "Your account couldn't be saved. The username may have just been taken.";
+          setUsernameCheck(null);
+          setRecheck((previous) => previous + 1);
+        }
+      }
 
       Alert.alert(isSignUp ? "Sign Up Failed" : "Login Failed", message);
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   }
 
+  async function handleForgotPassword() {
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanEmail) {
+      Alert.alert(
+        "Email required",
+        "Please enter your registered email address first.",
+      );
+      return;
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!emailRegex.test(cleanEmail)) {
+      Alert.alert("Invalid email", "Please enter a valid email address.");
+      return;
+    }
+
+    Alert.alert(
+      "Reset your password?",
+      `Send a password reset link to ${cleanEmail}?`,
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "Send Reset Link",
+          onPress: async () => {
+            setSendingResetEmail(true);
+
+            try {
+              const { error } = await supabase.auth.resetPasswordForEmail(
+                cleanEmail,
+                {
+                  redirectTo: "natlens://reset-password",
+                },
+              );
+
+              if (error) throw error;
+
+              Alert.alert(
+                "Check your email",
+                "If an account exists for this email, you should receive a password reset link shortly.",
+              );
+            } catch (error) {
+              const message =
+                error instanceof Error
+                  ? error.message
+                  : "Something went wrong.";
+
+              Alert.alert("Password Reset Failed", message);
+            } finally {
+              setSendingResetEmail(false);
+            }
+          },
+        },
+      ],
+    );
+  }
+
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
+    <SafeAreaView
+      style={styles.safeArea}
+      edges={isSignUp ? ["top", "bottom"] : ["bottom"]}
     >
-      <View style={styles.content}>
-        {/* Brand Header */}
-        <View style={styles.headerContainer}>
-          <View style={styles.brandRow}>
-            <View style={styles.logoCircle}>
-              <Text style={styles.logoIcon}>👁️</Text>
-            </View>
+      <StatusBar style={isSignUp ? "dark" : "light"} />
 
-            <Text style={styles.brandName}>NatLens</Text>
-          </View>
-
-          <Text style={styles.welcomeTitle}>
-            {isSignUp ? "Join NatLens!" : "Welcome back!"}
-          </Text>
-
-          <Text style={styles.welcomeSubtitle}>
-            {isSignUp
-              ? "Start your zoo adventure today."
-              : "Sign in to continue your zoo adventure."}
-          </Text>
-        </View>
-
-        {/* Input Form */}
-        <View style={styles.formContainer}>
-          {isSignUp && (
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Username</Text>
-
-              <View style={styles.inputWrapper}>
-                <Text style={styles.inputIcon}>👤</Text>
-
-                <TextInput
-                  style={styles.input}
-                  placeholder="explorer123"
-                  placeholderTextColor="#A0C1C0"
-                  value={username}
-                  onChangeText={setUsername}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!loading}
-                  returnKeyType="next"
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.content}>
+            {/* Background Decorations */}
+            <View style={styles.decorContainer} pointerEvents="none">
+              <View
+                style={[styles.decorTop, { top: isSignUp ? 0 : width * 0.625 }]}
+              >
+                <LeafFan angles={[5, 40, 75]} style={styles.leavesTopLeft} />
+                <LeafFan
+                  angles={[105, 140, 175]}
+                  style={styles.leavesTopRight}
                 />
               </View>
-            </View>
-          )}
-
-          <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>Email</Text>
-
-            <View style={styles.inputWrapper}>
-              <Text style={styles.inputIcon}>✉️</Text>
-
-              <TextInput
-                style={styles.input}
-                placeholder="haziq@email.com"
-                placeholderTextColor="#A0C1C0"
-                value={email}
-                onChangeText={setEmail}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-                autoComplete="email"
-                editable={!loading}
-                returnKeyType="next"
+              <View style={styles.decorBottom} />
+              <LeafFan
+                angles={[-15, -55, -95]}
+                style={styles.leavesBottomLeft}
+              />
+              <LeafFan
+                angles={[-90, -125, -160]}
+                style={styles.leavesBottomRight}
               />
             </View>
-          </View>
-
-          <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>Password</Text>
-
-            <View style={styles.inputWrapper}>
-              <Text style={styles.inputIcon}>🔒</Text>
-
-              <TextInput
-                style={styles.input}
-                placeholder="••••••••"
-                placeholderTextColor="#A0C1C0"
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete={isSignUp ? "new-password" : "current-password"}
-                editable={!loading}
-                returnKeyType={isSignUp ? "next" : "go"}
-                onSubmitEditing={() => {
-                  if (!isSignUp) {
-                    handleAuth();
-                  }
-                }}
-              />
-
-              <Pressable
-                onPress={() => setShowPassword((previous) => !previous)}
-                style={styles.eyeIconContainer}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  showPassword ? "Hide password" : "Show password"
-                }
-              >
-                <Text style={styles.eyeIcon}>{showPassword ? "👁️" : "🙈"}</Text>
-              </Pressable>
-            </View>
-          </View>
-
-          {isSignUp && (
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Re-type Password</Text>
-
-              <View style={styles.inputWrapper}>
-                <Text style={styles.inputIcon}>🔒</Text>
-
-                <TextInput
-                  style={styles.input}
-                  placeholder="••••••••"
-                  placeholderTextColor="#A0C1C0"
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
-                  secureTextEntry={!showConfirmPassword}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoComplete="new-password"
-                  editable={!loading}
-                  returnKeyType="go"
-                  onSubmitEditing={handleAuth}
+            {/* Login: Wildlife Header */}
+            {!isSignUp && (
+              <View style={[styles.jaguarHeader, { height: width * 0.625 }]}>
+                <Image
+                  source={require("../../assets/branding/auth-jaguar-header.png")}
+                  style={styles.jaguarImage}
+                  resizeMode="cover"
                 />
+                <Svg
+                  style={styles.wave}
+                  width={width}
+                  height={46}
+                  viewBox="0 0 448 46"
+                  preserveAspectRatio="none"
+                >
+                  <Path
+                    d="M0 4 C25 25 60 35 105 35 C150 35 170 30 220 34 C260 37 280 45 315 44 C370 42 415 25 448 3 L448 46 L0 46 Z"
+                    fill={COLORS.background}
+                  />
+                </Svg>
+              </View>
+            )}
 
-                <Pressable
-                  onPress={() =>
-                    setShowConfirmPassword((previous) => !previous)
+            {/* Brand and Welcome */}
+            <View style={styles.headerContainer}>
+              <Image
+                source={require("../../assets/branding/natlens-alternative.png")}
+                style={styles.brandLogo}
+                resizeMode="contain"
+              />
+
+              <Text style={styles.welcomeTitle}>
+                {isSignUp ? "Join NatLens!" : "Welcome back!"}
+              </Text>
+
+              <Text style={styles.welcomeSubtitle}>
+                {isSignUp
+                  ? "Start your zoo adventure today."
+                  : "Sign in to continue your zoo adventure."}
+              </Text>
+            </View>
+
+            {/* Input Form */}
+            <View style={styles.formContainer}>
+              {isSignUp && (
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>Username</Text>
+
+                  <InputBox
+                    focused={focused === "username"}
+                    status={usernameStatus}
+                    message={usernameMessage}
+                    shake={shake}
+                  >
+                    <Feather
+                      name="user"
+                      size={22}
+                      color={COLORS.placeholder}
+                      style={styles.inputIcon}
+                    />
+
+                    <TextInput
+                      style={styles.input}
+                      placeholder="explorer123"
+                      placeholderTextColor="#A0C1C0"
+                      value={username}
+                      onChangeText={setUsername}
+                      onFocus={() => setFocused("username")}
+                      onBlur={() => handleBlur("username")}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={30}
+                      editable={!loading}
+                      returnKeyType="next"
+                    />
+                  </InputBox>
+                </View>
+              )}
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Email</Text>
+
+                <InputBox
+                  focused={focused === "email"}
+                  status={emailError ? "invalid" : "default"}
+                  message={emailError || ""}
+                  shake={shake}
+                >
+                  <Feather
+                    name="mail"
+                    size={22}
+                    color={COLORS.placeholder}
+                    style={styles.inputIcon}
+                  />
+
+                  <TextInput
+                    style={styles.input}
+                    placeholder="user@email.com"
+                    placeholderTextColor="#A0C1C0"
+                    value={email}
+                    onChangeText={setEmail}
+                    onFocus={() => setFocused("email")}
+                    onBlur={() => handleBlur("email")}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    autoComplete="email"
+                    editable={!loading}
+                    returnKeyType="next"
+                  />
+                </InputBox>
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Password</Text>
+
+                <InputBox
+                  focused={focused === "password"}
+                  status={
+                    passwordError
+                      ? "invalid"
+                      : isSignUp && passwordValid
+                        ? "valid"
+                        : "default"
                   }
-                  style={styles.eyeIconContainer}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    showConfirmPassword
-                      ? "Hide confirmation password"
-                      : "Show confirmation password"
+                  message={passwordError}
+                  shake={shake}
+                  trailing={
+                    <Pressable
+                      onPress={() => setShowPassword((previous) => !previous)}
+                      style={styles.eyeIconContainer}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        showPassword ? "Hide password" : "Show password"
+                      }
+                    >
+                      <Feather
+                        name={showPassword ? "eye-off" : "eye"}
+                        size={21}
+                        color={COLORS.textSecondary}
+                      />
+                    </Pressable>
                   }
                 >
-                  <Text style={styles.eyeIcon}>
-                    {showConfirmPassword ? "👁️" : "🙈"}
+                  <MaterialCommunityIcons
+                    name="lock-outline"
+                    size={23}
+                    color={COLORS.lock}
+                    style={styles.inputIcon}
+                  />
+
+                  <TextInput
+                    style={styles.input}
+                    placeholder="••••••••"
+                    placeholderTextColor="#A0C1C0"
+                    value={password}
+                    onChangeText={setPassword}
+                    onFocus={() => setFocused("password")}
+                    onBlur={() => handleBlur("password")}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete={
+                      isSignUp ? "new-password" : "current-password"
+                    }
+                    editable={!loading}
+                    returnKeyType={isSignUp ? "next" : "go"}
+                    onSubmitEditing={() => {
+                      if (!isSignUp) {
+                        handleAuth();
+                      }
+                    }}
+                  />
+                </InputBox>
+
+                {isSignUp && (
+                  <View style={styles.checklist}>
+                    <Requirement
+                      met={hasLength}
+                      label="At least 8 characters"
+                    />
+                    <Requirement met={hasNumber} label="At least 1 number" />
+                    <Requirement
+                      met={hasSpecial}
+                      label="At least 1 special character"
+                    />
+                  </View>
+                )}
+              </View>
+
+              {isSignUp && (
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>Re-type Password</Text>
+
+                  <InputBox
+                    focused={focused === "confirm"}
+                    status={
+                      confirmError
+                        ? "invalid"
+                        : passwordsMatch
+                          ? "valid"
+                          : "default"
+                    }
+                    message={confirmError}
+                    shake={shake}
+                    trailing={
+                      <Pressable
+                        onPress={() =>
+                          setShowConfirmPassword((previous) => !previous)
+                        }
+                        style={styles.eyeIconContainer}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          showConfirmPassword
+                            ? "Hide confirmation password"
+                            : "Show confirmation password"
+                        }
+                      >
+                        <Feather
+                          name={showConfirmPassword ? "eye-off" : "eye"}
+                          size={21}
+                          color={COLORS.textSecondary}
+                        />
+                      </Pressable>
+                    }
+                  >
+                    <MaterialCommunityIcons
+                      name="lock-outline"
+                      size={23}
+                      color={COLORS.lock}
+                      style={styles.inputIcon}
+                    />
+
+                    <TextInput
+                      style={styles.input}
+                      placeholder="••••••••"
+                      placeholderTextColor="#A0C1C0"
+                      value={confirmPassword}
+                      onChangeText={setConfirmPassword}
+                      onFocus={() => setFocused("confirm")}
+                      onBlur={() => handleBlur("confirm")}
+                      secureTextEntry={!showConfirmPassword}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="new-password"
+                      editable={!loading}
+                      returnKeyType="go"
+                      onSubmitEditing={handleAuth}
+                    />
+                  </InputBox>
+                </View>
+              )}
+
+              {/* Forgot Password Link */}
+              {!isSignUp && (
+                <Pressable
+                  style={styles.forgotPasswordContainer}
+                  onPress={handleForgotPassword}
+                  disabled={sendingResetEmail || loading}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.forgotPasswordText}>
+                    {sendingResetEmail
+                      ? "Sending reset link..."
+                      : "Forgot password?"}
+                  </Text>
+                </Pressable>
+              )}
+
+              {/* Submit Button */}
+              <Pressable
+                style={({ pressed }) => [
+                  styles.mainButton,
+                  isSignUp && styles.signUpButton,
+                  (loading || (isSignUp && !canRegister)) &&
+                    styles.disabledButton,
+                  pressed && styles.pressedButton,
+                ]}
+                onPress={handleAuth}
+                disabled={loading || (isSignUp && !canRegister)}
+                accessibilityRole="button"
+              >
+                {loading ? (
+                  <ActivityIndicator color={COLORS.white} />
+                ) : (
+                  <View style={styles.buttonContent}>
+                    {!isSignUp && (
+                      <Feather
+                        name="arrow-right"
+                        size={22}
+                        color={COLORS.white}
+                        style={styles.buttonArrow}
+                      />
+                    )}
+
+                    <Text style={styles.buttonText}>
+                      {isSignUp ? "REGISTER" : "LOGIN"}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+
+              {/* Switch Between Login and Registration */}
+              <View style={styles.switchContainer}>
+                <Text style={styles.switchBaseText}>
+                  {isSignUp ? "Already exploring? " : "New explorer? "}
+                </Text>
+
+                <Pressable
+                  onPress={() => {
+                    setIsSignUp((previous) => !previous);
+                    setPassword("");
+                    setConfirmPassword("");
+                    setShowPassword(false);
+                    setShowConfirmPassword(false);
+                    setFocused(null);
+                    setTouched({});
+                    setSubmitted(false);
+                    setUsernameCheck(null);
+                  }}
+                  disabled={loading}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.switchActionText}>
+                    {isSignUp ? "Login" : "Register"}
                   </Text>
                 </Pressable>
               </View>
             </View>
-          )}
-
-          {/* Forgot Password Link */}
-          {!isSignUp && (
-            <Pressable
-              style={styles.forgotPasswordContainer}
-              onPress={() => {
-                Alert.alert(
-                  "Forgot password?",
-                  "Password reset has not been implemented yet.",
-                );
-              }}
-            >
-              <Text style={styles.forgotPasswordText}>Forgot password?</Text>
-            </Pressable>
-          )}
-
-          {/* Submit Button */}
-          <Pressable
-            style={[
-              styles.mainButton,
-              isSignUp && styles.signUpButton,
-              loading && styles.disabledButton,
-            ]}
-            onPress={handleAuth}
-            disabled={loading}
-            accessibilityRole="button"
-          >
-            {loading ? (
-              <ActivityIndicator color={COLORS.white} />
-            ) : (
-              <View style={styles.buttonContent}>
-                {!isSignUp && <Text style={styles.buttonArrow}>→</Text>}
-
-                <Text style={styles.buttonText}>
-                  {isSignUp ? "REGISTER" : "LOGIN"}
-                </Text>
-              </View>
-            )}
-          </Pressable>
-
-          {/* Switch Between Login and Registration */}
-          <View style={styles.switchContainer}>
-            <Text style={styles.switchBaseText}>
-              {isSignUp ? "Already exploring? " : "New explorer? "}
-            </Text>
-
-            <Pressable
-              onPress={() => {
-                setIsSignUp((previous) => !previous);
-                setPassword("");
-                setConfirmPassword("");
-                setShowPassword(false);
-                setShowConfirmPassword(false);
-              }}
-              disabled={loading}
-              accessibilityRole="button"
-            >
-              <Text style={styles.switchActionText}>
-                {isSignUp ? "Login" : "Register"}
-              </Text>
-            </Pressable>
           </View>
-        </View>
-      </View>
-    </KeyboardAvoidingView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
@@ -361,48 +876,26 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
   },
   content: {
-    flex: 1,
-    paddingHorizontal: 24,
-    justifyContent: "center",
+    flexGrow: 1,
+    paddingHorizontal: 10,
+    paddingBottom: 28,
   },
   headerContainer: {
     alignItems: "center",
-    marginBottom: 40,
-  },
-  brandRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  logoCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.primaryGreen,
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: 10,
-  },
-  logoIcon: {
-    fontSize: 20,
-    color: COLORS.white,
-  },
-  brandName: {
-    fontSize: 24,
-    fontWeight: "900",
-    color: COLORS.primaryTeal,
+    marginTop: 8,
+    marginBottom: 22,
   },
   welcomeTitle: {
-    fontSize: 32,
+    fontSize: 36,
     fontWeight: "900",
     color: COLORS.primaryTeal,
     marginBottom: 8,
     textAlign: "center",
   },
   welcomeSubtitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: COLORS.textLightGreen,
+    fontSize: 16,
+    fontWeight: "500",
+    color: COLORS.textSecondary,
     textAlign: "center",
   },
   formContainer: {
@@ -412,62 +905,75 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   inputLabel: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: COLORS.primaryTeal,
-    marginBottom: 8,
+    fontSize: 16,
+    fontWeight: "700",
+    color: COLORS.textDark,
+    marginBottom: 10,
   },
   inputWrapper: {
     flexDirection: "row",
     alignItems: "center",
-    borderWidth: 1.5,
-    borderColor: COLORS.primaryGreen,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     borderRadius: 16,
-    height: 56,
+    height: 54,
     paddingHorizontal: 16,
     backgroundColor: COLORS.white,
   },
   inputIcon: {
-    fontSize: 18,
-    marginRight: 12,
-    opacity: 0.6,
+    marginRight: 14,
   },
   input: {
     flex: 1,
-    fontSize: 15,
-    fontWeight: "600",
-    color: COLORS.textDarkTeal,
+    fontSize: 16,
+    fontWeight: "500",
+    color: COLORS.textDark,
     height: "100%",
   },
-  eyeIconContainer: {
-    padding: 8,
+  statusIcon: {
+    marginHorizontal: 6,
   },
-  eyeIcon: {
-    fontSize: 18,
-    opacity: 0.5,
+  message: {
+    marginTop: 6,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+  },
+  errorMessage: {
+    color: COLORS.errorRed,
+  },
+  checklist: {
+    marginTop: 10,
+    gap: 6,
+  },
+  requirement: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  requirementText: {
+    fontSize: 13,
+    fontWeight: "500",
+  },
+  eyeIconContainer: {
+    padding: 4,
   },
   forgotPasswordContainer: {
     alignSelf: "flex-end",
     marginBottom: 24,
-    marginTop: -8,
+    marginTop: -4,
   },
   forgotPasswordText: {
     color: COLORS.accentRed,
-    fontWeight: "800",
-    fontSize: 13,
+    fontWeight: "700",
+    fontSize: 15,
   },
   mainButton: {
     backgroundColor: COLORS.primaryTeal,
-    borderRadius: 24,
-    height: 56,
+    borderRadius: 16,
+    height: 54,
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: COLORS.primaryTeal,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 4,
-    marginBottom: 20,
+    marginBottom: 22,
   },
   signUpButton: {
     marginTop: 12,
@@ -477,19 +983,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   buttonArrow: {
-    color: COLORS.white,
-    fontSize: 18,
-    marginRight: 8,
-    fontWeight: "600",
+    marginRight: 10,
   },
   buttonText: {
     color: COLORS.white,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "800",
     letterSpacing: 0.5,
   },
   disabledButton: {
-    opacity: 0.7,
+    opacity: 0.5,
+  },
+  pressedButton: {
+    transform: [{ scale: 0.98 }],
   },
   switchContainer: {
     flexDirection: "row",
@@ -497,13 +1003,89 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   switchBaseText: {
-    color: COLORS.primaryTeal,
-    fontWeight: "700",
-    fontSize: 14,
+    color: COLORS.textSecondary,
+    fontWeight: "500",
+    fontSize: 16,
   },
   switchActionText: {
     color: COLORS.accentRed,
     fontWeight: "800",
-    fontSize: 14,
+    fontSize: 16,
+  },
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  scrollContent: {
+    flexGrow: 1,
+  },
+  logo: {
+    width: 220,
+    height: 100,
+    marginBottom: 20,
+  },
+  decorContainer: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: -10,
+    right: -10,
+    overflow: "hidden",
+  },
+  decorTop: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+  },
+  leafFan: {
+    position: "absolute",
+    width: 220,
+    height: 220,
+  },
+  leavesTopLeft: {
+    top: -100,
+    left: -122,
+  },
+  leavesTopRight: {
+    top: -122,
+    right: -112,
+  },
+  leavesBottomLeft: {
+    bottom: -125,
+    left: -115,
+  },
+  leavesBottomRight: {
+    bottom: -105,
+    right: -112,
+  },
+  decorBottom: {
+    position: "absolute",
+    width: 280,
+    height: 180,
+    borderRadius: 100,
+    backgroundColor: "#DDF1E5",
+    opacity: 0.7,
+    bottom: -105,
+    left: -120,
+    transform: [{ rotate: "25deg" }],
+  },
+  jaguarHeader: {
+    marginHorizontal: -10,
+    overflow: "hidden",
+    backgroundColor: COLORS.primaryTeal,
+  },
+  jaguarImage: {
+    width: "100%",
+    height: "100%",
+  },
+  wave: {
+    position: "absolute",
+    left: 0,
+    bottom: -1,
+  },
+  brandLogo: {
+    width: 190,
+    height: 50,
+    marginBottom: 14,
   },
 });

@@ -2,17 +2,17 @@ import { supabase } from "@/lib/supabase";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Platform,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 export default function EditProfileScreen() {
@@ -82,10 +82,10 @@ export default function EditProfileScreen() {
       return;
     }
 
-    if (cleanUsername.length < 3) {
+    if (cleanUsername.length < 3 || cleanUsername.length > 30) {
       Alert.alert(
         "Invalid Username",
-        "Username must contain at least 3 characters.",
+        "Username must contain between 3 and 30 characters.",
       );
       return;
     }
@@ -93,16 +93,16 @@ export default function EditProfileScreen() {
     try {
       setSavingProfile(true);
 
-      const { data: existingUser, error: checkError } = await supabase
-        .from("profiles")
-        .select("id")
-        .eq("username", cleanUsername)
-        .neq("id", userId)
-        .maybeSingle();
+      const { data: usernameAvailable, error: checkError } = await supabase.rpc(
+        "is_username_available",
+        {
+          p_username: cleanUsername,
+        },
+      );
 
       if (checkError) throw checkError;
 
-      if (existingUser) {
+      if (!usernameAvailable) {
         Alert.alert("Username Taken", "Please choose another username.");
         return;
       }

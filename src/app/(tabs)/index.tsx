@@ -7,7 +7,6 @@ import {
   Alert,
   Image,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +14,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 const C = {
   teal: "#34857B",
@@ -510,7 +510,7 @@ export default function HomeScreen() {
   }, [loadAnimals]);
 
   return (
-    <SafeAreaView style={s.safe}>
+    <SafeAreaView style={s.safe} edges={["top"]}>
       <StatusBar style="light" />
 
       <ScrollView
@@ -528,10 +528,18 @@ export default function HomeScreen() {
       >
         <View style={s.hero}>
           <View style={s.header}>
-            <View>
+            <View style={s.headerWelcome}>
               <Text style={s.greeting}>Welcome back,</Text>
-              <Text style={s.name}>{displayName}! 👋</Text>
+              <Text style={s.name} numberOfLines={1}>
+                {displayName}!{" "}
+              </Text>
             </View>
+
+            <Image
+              source={require("../../../assets/branding/natlens-alternative.png")}
+              style={s.logo}
+              resizeMode="contain"
+            />
           </View>
 
           {/* Profile customisation preview */}
@@ -901,7 +909,10 @@ function Empty({ text }: { text: string }) {
 }
 
 const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: C.bg },
+  safe: {
+    flex: 1,
+    backgroundColor: C.teal,
+  },
   page: { flex: 1, backgroundColor: C.bg },
   content: { paddingBottom: 22 },
 
@@ -915,12 +926,20 @@ const s = StyleSheet.create({
   },
   header: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
-    alignItems: "flex-start",
-    marginBottom: 8,
+    marginBottom: 6,
   },
-  greeting: { color: "rgba(255,255,255,0.8)", fontSize: 14 },
-  name: { color: C.white, fontSize: 30, fontWeight: "900", marginTop: 3 },
+  greeting: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 13,
+  },
+  name: {
+    color: C.white,
+    fontSize: 26,
+    fontWeight: "900",
+    marginTop: 3,
+  },
   stats: { flexDirection: "row", gap: 9 },
   stat: {
     flex: 1,
@@ -936,7 +955,6 @@ const s = StyleSheet.create({
     marginBottom: 5,
   },
   statValue: { color: C.white, fontSize: 18, fontWeight: "900" },
-
   search: {
     flexDirection: "row",
     alignItems: "center",
@@ -960,7 +978,6 @@ const s = StyleSheet.create({
   searchIcon: { color: "#A0AAB2", fontSize: 25, marginRight: 10 },
   searchInput: { flex: 1, color: C.text, fontSize: 14 },
   clear: { color: C.muted, fontSize: 23, paddingHorizontal: 4 },
-
   scanCard: {
     backgroundColor: C.orange,
     borderRadius: 25,
@@ -994,7 +1011,6 @@ const s = StyleSheet.create({
     justifyContent: "center",
     marginLeft: 8,
   },
-
   mapCard: {
     backgroundColor: C.pale,
     borderRadius: 20,
@@ -1015,7 +1031,6 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-
   cardTitle: {
     color: C.text,
     fontSize: 14,
@@ -1024,7 +1039,6 @@ const s = StyleSheet.create({
   },
   muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
   arrow: { color: C.teal, fontSize: 28, fontWeight: "300" },
-
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1039,7 +1053,6 @@ const s = StyleSheet.create({
     marginBottom: 13,
   },
   link: { color: C.teal, fontSize: 13, fontWeight: "800" },
-
   carousel: { paddingHorizontal: 24, gap: 14, paddingBottom: 5 },
   animalCard: {
     width: 155,
@@ -1063,7 +1076,6 @@ const s = StyleSheet.create({
     marginBottom: 7,
   },
   animalBadge: { fontSize: 11, fontWeight: "800" },
-
   missionPreview: {
     marginHorizontal: 24,
     marginBottom: 20,
@@ -1142,21 +1154,18 @@ const s = StyleSheet.create({
   emptySection: {
     marginBottom: 20,
   },
-
   homeProfileRow: {
     flexDirection: "row",
     alignItems: "center",
     marginTop: 0,
     gap: 14,
   },
-
   homeAvatarWrapper: {
     width: 64,
     height: 64,
     justifyContent: "center",
     alignItems: "center",
   },
-
   homeAvatar: {
     width: 54,
     height: 54,
@@ -1166,45 +1175,47 @@ const s = StyleSheet.create({
     alignItems: "center",
     overflow: "hidden",
   },
-
   homeAvatarImage: {
     width: "100%",
     height: "100%",
   },
-
   homeAvatarFrame: {
     position: "absolute",
     width: 68,
     height: 68,
   },
-
   homeBadgeWrapper: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     flex: 1,
   },
-
   homeBadgeImage: {
     width: 42,
     height: 42,
   },
-
   homeProfileText: {
     flex: 1,
   },
-
   homeProfileLabel: {
     fontSize: 10,
     fontWeight: "700",
     color: "rgba(255,255,255,0.7)",
     letterSpacing: 1,
   },
-
   homeBadgeName: {
     fontSize: 14,
     fontWeight: "700",
     color: C.white,
     marginTop: 3,
+  },
+  logo: {
+    width: 145,
+    height: 72,
+  },
+  headerWelcome: {
+    flex: 1,
+    alignItems: "flex-start",
+    marginRight: 16,
   },
 });
