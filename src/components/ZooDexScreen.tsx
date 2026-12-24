@@ -1,25 +1,41 @@
 import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
+  type PressableProps,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
 const C = {
   teal: "#34857B",
+  tealDark: "#286C64",
   pale: "#E9F1F0",
   orange: "#FF6A48",
   white: "#FFFFFF",
-  bg: "#F5F7F8",
+  bg: "#F7F6F2",
   text: "#1C2B23",
   muted: "#8E9A94",
   border: "#E5EAE8",
@@ -29,6 +45,7 @@ type AnimalStatus = "discovered" | "locked";
 type CollectionFilter = "All" | "Discovered" | "Locked";
 type AnimalCategory = "Mammal" | "Bird" | "Reptile";
 type CategoryFilter = "All" | AnimalCategory;
+type SortOption = "az" | "za" | "locked";
 
 const CATEGORY_COLORS: Record<
   AnimalCategory,
@@ -51,6 +68,12 @@ const CATEGORY_COLORS: Record<
   },
 };
 
+const LOCKED_COLORS = {
+  background: "#ECEEEC",
+  text: "#4F5A55",
+  secondary: "#66716C",
+};
+
 type Animal = {
   id: string;
   name: string;
@@ -61,114 +84,210 @@ type Animal = {
   environmentTags: string[];
 };
 
+// Shapes returned by the two joined Supabase queries
+type Related<T> = T | T[] | null;
+
+type SpeciesRow = {
+  id: string;
+  common_name: string;
+  scientific_name: string | null;
+  cover_image_url: string | null;
+  category: Related<{ name: string | null }>;
+};
+
+type TagRow = {
+  species_id: string;
+  habitat_tags: Related<{ name: string }>;
+};
+
+function toArray<T>(relation: Related<T>): T[] {
+  if (Array.isArray(relation)) return relation;
+  return relation ? [relation] : [];
+}
+
 const FILTERS: CollectionFilter[] = ["All", "Discovered", "Locked"];
 
+const CATEGORY_OPTIONS: { value: CategoryFilter; icon?: string }[] = [
+  { value: "All" },
+  { value: "Mammal", icon: "🐾" },
+  { value: "Bird", icon: "🐦" },
+  { value: "Reptile", icon: "🐢" },
+];
+
+const SORT_OPTIONS: {
+  value: SortOption;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { value: "az", label: "A – Z", icon: "arrow-up" },
+  { value: "za", label: "Z – A", icon: "arrow-down" },
+  { value: "locked", label: "Locked First", icon: "lock-closed" },
+];
+
+// ==========================================
+// PRESSABLE SCALE ANIMATION
+// ==========================================
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+type PressableScaleProps = Omit<PressableProps, "style"> & {
+  style?: StyleProp<ViewStyle>;
+  pressedScale?: number;
+};
+
+function PressableScale({
+  style,
+  pressedScale = 0.96,
+  onPressIn,
+  onPressOut,
+  ...props
+}: PressableScaleProps) {
+  const scale = useSharedValue(1);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.get() }],
+  }));
+
+  return (
+    <AnimatedPressable
+      {...props}
+      onPressIn={(event) => {
+        scale.set(withTiming(pressedScale, { duration: 90 }));
+        onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        scale.set(withTiming(1, { duration: 150 }));
+        onPressOut?.(event);
+      }}
+      style={[style, animatedStyle]}
+    />
+  );
+}
+
 export default function ZooDexScreen() {
+  const { width: screenWidth } = useWindowDimensions();
+
+  const numColumns = screenWidth >= 700 ? 3 : 2;
+  const horizontalPadding = 44;
+  const columnGap = 14;
+
+  const cardWidth =
+    (screenWidth - horizontalPadding - columnGap * (numColumns - 1)) /
+    numColumns;
   const [activeFilter, setActiveFilter] = useState<CollectionFilter>("All");
 
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>("All");
 
   const [searchQuery, setSearchQuery] = useState("");
 
+  const [sortBy, setSortBy] = useState<SortOption>("az");
+
+  // Choices made in the sheet only take effect after "Apply Filters"
+  const [sheetVisible, setSheetVisible] = useState(false);
+  const [draftFilter, setDraftFilter] = useState<CollectionFilter>("All");
+  const [draftCategory, setDraftCategory] = useState<CategoryFilter>("All");
+  const [draftSort, setDraftSort] = useState<SortOption>("az");
+  const insets = useSafeAreaInsets();
+
   const [animals, setAnimals] = useState<Animal[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const hasLoaded = useRef(false);
 
-  useEffect(() => {
-    let isMounted = true;
+  // Reload whenever the tab is opened, so new discoveries appear
+  useFocusEffect(
+    useCallback(() => {
+      let isMounted = true;
 
-    async function loadAnimals() {
-      setLoading(true);
-      setLoadError(null);
-
-      try {
-        const {
-          data: { session },
-          error: sessionError,
-        } = await supabase.auth.getSession();
-
-        if (sessionError) {
-          throw new Error("Unable to check your login session.");
+      async function loadAnimals() {
+        // Only show the spinner when there is nothing on screen yet
+        if (!hasLoaded.current) {
+          setLoading(true);
+          setLoadError(null);
         }
 
-        let discoveredIds = new Set<string>();
+        try {
+          const {
+            data: { session },
+            error: sessionError,
+          } = await supabase.auth.getSession();
 
-        if (session) {
-          const { data: collection, error: collectionError } = await supabase
-            .from("user_species_collection")
-            .select("species_id")
-            .eq("user_id", session.user.id);
-
-          if (collectionError) {
-            throw new Error("Unable to load your animal collection.");
+          if (sessionError) {
+            throw new Error("Unable to check your login session.");
           }
 
-          discoveredIds = new Set(
-            (collection ?? []).map((item) => item.species_id),
-          );
-        }
+          let discoveredIds = new Set<string>();
 
-        // Load published species and relevant habitat tags concurrently.
-        const speciesPromise = supabase
-          .from("species")
-          .select(
-            `
-              id,
-              common_name,
-              scientific_name,
-              cover_image_url,
-              category:species_categories(name)
-            `,
-          )
-          .eq("is_published", true)
-          .order("common_name");
+          if (session) {
+            const { data: collection, error: collectionError } = await supabase
+              .from("user_species_collection")
+              .select("species_id")
+              .eq("user_id", session.user.id);
 
-        const tagsPromise =
-          discoveredIds.size > 0
-            ? supabase
-                .from("species_habitat_tags")
-                .select("species_id, habitat_tags!inner(name)")
-                .in("species_id", Array.from(discoveredIds))
-                .eq("habitat_tags.tag_type", "habitat_environment")
-            : Promise.resolve({ data: [], error: null });
+            if (collectionError) {
+              throw new Error("Unable to load your animal collection.");
+            }
 
-        const [
-          { data: speciesData, error: speciesError },
-          { data: tagData, error: tagError },
-        ] = await Promise.all([speciesPromise, tagsPromise]);
+            discoveredIds = new Set(
+              (collection ?? []).map((item) => item.species_id),
+            );
+          }
 
-        if (speciesError) {
-          throw new Error("Unable to load animals. Please try again.");
-        }
+          // Load published species and relevant habitat tags concurrently.
+          const speciesPromise = supabase
+            .from("species")
+            .select(
+              `
+                id,
+                common_name,
+                scientific_name,
+                cover_image_url,
+                category:species_categories(name)
+              `,
+            )
+            .eq("is_published", true)
+            .order("common_name");
 
-        if (tagError) {
-          throw new Error("Unable to load animal habitat information.");
-        }
+          const tagsPromise =
+            discoveredIds.size > 0
+              ? supabase
+                  .from("species_habitat_tags")
+                  .select("species_id, habitat_tags!inner(name)")
+                  .in("species_id", Array.from(discoveredIds))
+                  .eq("habitat_tags.tag_type", "habitat_environment")
+              : Promise.resolve({ data: [], error: null });
 
-        const environmentTagsBySpecies = new Map<string, string[]>();
+          const [
+            { data: speciesData, error: speciesError },
+            { data: tagData, error: tagError },
+          ] = await Promise.all([speciesPromise, tagsPromise]);
 
-        (tagData ?? []).forEach((item: any) => {
-          const relatedTags = Array.isArray(item.habitat_tags)
-            ? item.habitat_tags
-            : item.habitat_tags
-              ? [item.habitat_tags]
-              : [];
+          if (speciesError) {
+            throw new Error("Unable to load animals. Please try again.");
+          }
 
-          const existing = environmentTagsBySpecies.get(item.species_id) ?? [];
+          if (tagError) {
+            throw new Error("Unable to load animal habitat information.");
+          }
 
-          relatedTags.forEach((tag: any) => {
-            existing.push(tag.name);
+          const environmentTagsBySpecies = new Map<string, string[]>();
+
+          ((tagData ?? []) as unknown as TagRow[]).forEach((item) => {
+            const existing =
+              environmentTagsBySpecies.get(item.species_id) ?? [];
+
+            toArray(item.habitat_tags).forEach((tag) => {
+              existing.push(tag.name);
+            });
+
+            environmentTagsBySpecies.set(item.species_id, existing);
           });
 
-          environmentTagsBySpecies.set(item.species_id, existing);
-        });
-
-        const mappedAnimals: Animal[] = (speciesData ?? []).map(
-          (species: any) => {
-            const categoryName = Array.isArray(species.category)
-              ? species.category[0]?.name
-              : species.category?.name;
+          const mappedAnimals: Animal[] = (
+            (speciesData ?? []) as unknown as SpeciesRow[]
+          ).map((species) => {
+            const categoryName = toArray(species.category)[0]?.name;
 
             const normalizedCategory = String(categoryName ?? "")
               .trim()
@@ -188,7 +307,7 @@ export default function ZooDexScreen() {
             return {
               id: species.id,
               name: species.common_name,
-              scientific: species.scientific_name,
+              scientific: species.scientific_name ?? "",
               image:
                 species.cover_image_url ??
                 "https://placehold.co/600x600?text=Animal",
@@ -198,45 +317,50 @@ export default function ZooDexScreen() {
                 ? (environmentTagsBySpecies.get(species.id) ?? [])
                 : [],
             };
-          },
-        );
+          });
 
-        if (isMounted) {
-          setAnimals(mappedAnimals);
-        }
-      } catch (error) {
-        console.error("Failed to load ZooDex:", error);
+          if (isMounted) {
+            setAnimals(mappedAnimals);
+            setLoadError(null);
+            hasLoaded.current = true;
+          }
+        } catch (error) {
+          console.error("Failed to load ZooDex:", error);
 
-        if (isMounted) {
-          setLoadError(
-            error instanceof Error
-              ? error.message
-              : "Something went wrong. Please try again.",
-          );
-          setAnimals([]);
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false);
+          // A failed background refresh keeps the animals already shown
+          if (isMounted && !hasLoaded.current) {
+            setLoadError(
+              error instanceof Error
+                ? error.message
+                : "Something went wrong. Please try again.",
+            );
+            setAnimals([]);
+          }
+        } finally {
+          if (isMounted) {
+            setLoading(false);
+          }
         }
       }
-    }
 
-    loadAnimals();
+      loadAnimals();
 
-    return () => {
-      isMounted = false;
-    };
-  }, [reloadKey]);
+      return () => {
+        isMounted = false;
+      };
+    }, [reloadKey]),
+  );
 
   const discoveredCount = animals.filter(
     (animal) => animal.status === "discovered",
   ).length;
 
+  const hasProgress = !loading && !loadError;
+
   const filteredAnimals = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
-    return animals.filter((animal) => {
+    const matches = animals.filter((animal) => {
       const matchesStatus =
         activeFilter === "All" || animal.status === activeFilter.toLowerCase();
 
@@ -250,13 +374,53 @@ export default function ZooDexScreen() {
 
       return matchesStatus && matchesCategory && matchesSearch;
     });
-  }, [animals, activeFilter, activeCategory, searchQuery]);
+
+    // Animals already arrive from Supabase in A–Z order
+    if (sortBy === "za") {
+      return matches.sort((a, b) => b.name.localeCompare(a.name));
+    }
+
+    if (sortBy === "locked") {
+      return matches.sort(
+        (a, b) =>
+          Number(a.status === "discovered") - Number(b.status === "discovered"),
+      );
+    }
+
+    return matches;
+  }, [animals, activeFilter, activeCategory, searchQuery, sortBy]);
+
+  const appliedCount = [
+    activeFilter !== "All",
+    activeCategory !== "All",
+    sortBy !== "az",
+  ].filter(Boolean).length;
+
+  const openSheet = () => {
+    setDraftFilter(activeFilter);
+    setDraftCategory(activeCategory);
+    setDraftSort(sortBy);
+    setSheetVisible(true);
+  };
+
+  const clearDraft = () => {
+    setDraftFilter("All");
+    setDraftCategory("All");
+    setDraftSort("az");
+  };
+
+  const applyFilters = () => {
+    setActiveFilter(draftFilter);
+    setActiveCategory(draftCategory);
+    setSortBy(draftSort);
+    setSheetVisible(false);
+  };
 
   const handleAnimalPress = (animal: Animal) => {
     if (animal.status === "locked") {
       Alert.alert(
         "Animal Locked",
-        "Discover this animal by scanning its QR code or using the animal scanner.",
+        "Discover this animal by scanning its QR code.",
         [{ text: "Got it" }],
       );
       return;
@@ -269,25 +433,34 @@ export default function ZooDexScreen() {
   };
 
   return (
-    <ScrollView
-      style={s.container}
-      contentContainerStyle={s.scrollContent}
-      showsVerticalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-    >
-      {/* Teal header */}
-      <View style={s.hero}>
-        <View style={s.header}>
-          <View>
-            <Text style={s.greeting}>YOUR COLLECTION</Text>
-            <Text style={s.headerTitle}>My ZooDex</Text>
-            <Text style={s.headerSubtitle}>
-              Your wildlife discovery journey
-            </Text>
-          </View>
+    <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
+      <StatusBar style="light" />
+      <ScrollView
+        style={s.container}
+        contentContainerStyle={s.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        bounces={true}
+        alwaysBounceVertical={true}
+        overScrollMode="always"
+      >
+        {/* Teal header */}
+        <View style={s.hero}>
+          <Ionicons name="leaf" size={170} style={s.leafLarge} />
+          <Ionicons name="leaf" size={90} style={s.leafSmall} />
 
-          <View style={s.headerIcon}>
-            <Ionicons name="book-outline" size={27} color={C.teal} />
+          <View style={s.header}>
+            <View>
+              <Text style={s.greeting}>YOUR COLLECTION</Text>
+              <Text style={s.headerTitle}>My ZooDex</Text>
+              <Text style={s.headerSubtitle}>
+                Your wildlife discovery journey
+              </Text>
+            </View>
+
+            <View style={s.headerIcon}>
+              <Ionicons name="paw" size={27} color={C.teal} />
+            </View>
           </View>
         </View>
 
@@ -298,15 +471,29 @@ export default function ZooDexScreen() {
               <Text style={s.progressLabel}>Collection progress</Text>
 
               <Text style={s.progressCount}>
-                {discoveredCount} / {animals.length}
+                {hasProgress
+                  ? `${discoveredCount} / ${animals.length}`
+                  : "— / —"}
               </Text>
 
-              <Text style={s.progressMessage}>Animals discovered!</Text>
+              <Text style={s.progressMessage}>
+                {hasProgress
+                  ? "Animal discovered!"
+                  : loading
+                    ? "Loading your collection..."
+                    : "Progress unavailable"}
+              </Text>
             </View>
 
-            <View style={s.progressIcon}>
-              <Ionicons name="paw" size={32} color={C.teal} />
-            </View>
+            <PressableScale
+              onPress={() => router.push("/scanner")}
+              style={s.scanButton}
+              pressedScale={0.9}
+              accessibilityRole="button"
+              accessibilityLabel="Scan a QR code"
+            >
+              <Ionicons name="camera" size={30} color={C.white} />
+            </PressableScale>
           </View>
 
           <View style={s.progressTrack}>
@@ -324,213 +511,361 @@ export default function ZooDexScreen() {
             />
           </View>
         </View>
-      </View>
 
-      {/* Animal collection */}
-      <View style={s.collectionContent}>
-        {/* Search bar */}
-        <View style={s.searchContainer}>
-          <Ionicons name="search-outline" size={20} color={C.muted} />
+        {/* Animal collection */}
+        <View style={s.collectionContent}>
+          {/* Search bar and filter button */}
+          <View style={s.searchRow}>
+            <View style={s.searchContainer}>
+              <Ionicons name="search-outline" size={20} color={C.muted} />
 
-          <TextInput
-            style={s.searchInput}
-            placeholder="Search animal or scientific name..."
-            placeholderTextColor={C.muted}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-          />
+              <TextInput
+                style={s.searchInput}
+                placeholder="Search animal or scientific name..."
+                placeholderTextColor={C.muted}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+              />
 
-          {searchQuery.length > 0 && (
-            <Pressable onPress={() => setSearchQuery("")}>
-              <Ionicons name="close-circle" size={20} color={C.muted} />
-            </Pressable>
-          )}
-        </View>
-
-        <View style={s.sectionHeader}>
-          <Text style={s.sectionTitle}>Animal Collection</Text>
-          <Text style={s.animalCount}>{filteredAnimals.length} animals</Text>
-        </View>
-
-        {/* Collection filters */}
-        <View style={s.filterContainer}>
-          {FILTERS.map((filter) => {
-            const isActive = activeFilter === filter;
-
-            return (
-              <Pressable
-                key={filter}
-                onPress={() => setActiveFilter(filter)}
-                style={[s.filterButton, isActive && s.activeFilterButton]}
-              >
-                <Text style={[s.filterText, isActive && s.activeFilterText]}>
-                  {filter}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Category filters */}
-        <Text style={s.categoryLabel}>Category</Text>
-
-        <View style={s.categoryFilterContainer}>
-          {(["All", "Mammal", "Bird", "Reptile"] as CategoryFilter[]).map(
-            (category) => {
-              const isActive = activeCategory === category;
-
-              return (
+              {searchQuery.length > 0 && (
                 <Pressable
-                  key={category}
-                  onPress={() => setActiveCategory(category)}
-                  style={[
-                    s.categoryFilterButton,
-                    isActive && s.activeCategoryFilterButton,
-                  ]}
+                  onPress={() => setSearchQuery("")}
+                  hitSlop={12}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
                 >
-                  <Text
-                    style={[
-                      s.categoryFilterText,
-                      isActive && s.activeCategoryFilterText,
-                    ]}
-                  >
-                    {category === "All" ? "All Categories" : category}
-                  </Text>
+                  <Ionicons name="close-circle" size={20} color={C.muted} />
                 </Pressable>
-              );
-            },
-          )}
-        </View>
+              )}
+            </View>
 
-        {/* Animal cards */}
-        {loading ? (
-          <ActivityIndicator
-            size="large"
-            color={C.teal}
-            style={{ marginVertical: 30 }}
-          />
-        ) : loadError ? (
-          <View style={{ alignItems: "center", marginVertical: 20 }}>
-            <Text style={{ color: C.orange, marginBottom: 10 }}>
-              {loadError}
-            </Text>
-
-            <Pressable
-              onPress={() => setReloadKey((previous) => previous + 1)}
-              style={s.retryButton}
+            <PressableScale
+              onPress={openSheet}
+              style={s.filterToggle}
+              accessibilityRole="button"
+              accessibilityLabel={`Filters and sort, ${appliedCount} applied`}
             >
-              <Text style={s.retryButtonText}>Try Again</Text>
-            </Pressable>
+              <Ionicons name="options-outline" size={24} color={C.teal} />
+
+              {appliedCount > 0 && (
+                <View style={s.filterBadge}>
+                  <Text style={s.filterBadgeText}>{appliedCount}</Text>
+                </View>
+              )}
+            </PressableScale>
           </View>
-        ) : filteredAnimals.length === 0 ? (
-          <Text style={{ color: C.muted, marginVertical: 20 }}>
-            No animals found.
-          </Text>
-        ) : (
-          <View style={s.animalGrid}>
-            {filteredAnimals.map((animal) => {
-              const isDiscovered = animal.status === "discovered";
 
-              const colors =
-                isDiscovered && animal.category
-                  ? CATEGORY_COLORS[animal.category]
-                  : {
-                      background: "#E7E9EC",
-                      text: "#5E646D",
-                      secondary: "#737982",
-                    };
+          <View style={s.sectionHeader}>
+            <Text style={s.sectionTitle}>Animal Collection</Text>
+            <Text style={s.animalCount}>{filteredAnimals.length} animals</Text>
+          </View>
 
-              return (
-                <Pressable
-                  key={animal.id}
-                  onPress={() => handleAnimalPress(animal)}
-                  style={({ pressed }) => [
-                    s.animalCard,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.background,
-                    },
-                    pressed && s.pressedCard,
-                  ]}
-                >
-                  <View style={s.imageContainer}>
-                    <Image
-                      source={{ uri: animal.image }}
-                      style={[s.animalImage, !isDiscovered && s.lockedImage]}
-                      resizeMode="cover"
-                    />
+          {/* Animal cards */}
+          {loading ? (
+            <ActivityIndicator
+              size="large"
+              color={C.teal}
+              style={{ marginVertical: 30 }}
+            />
+          ) : loadError ? (
+            <View style={{ alignItems: "center", marginVertical: 20 }}>
+              <Text style={{ color: C.orange, marginBottom: 10 }}>
+                {loadError}
+              </Text>
 
-                    {!isDiscovered && (
-                      <View style={s.lockOverlay}>
-                        <Ionicons
-                          name="lock-closed"
-                          size={25}
-                          color={C.white}
-                        />
-                      </View>
-                    )}
+              <PressableScale
+                onPress={() => setReloadKey((previous) => previous + 1)}
+                style={s.retryButton}
+              >
+                <Text style={s.retryButtonText}>Try Again</Text>
+              </PressableScale>
+            </View>
+          ) : filteredAnimals.length === 0 ? (
+            <Text style={{ color: C.muted, marginVertical: 20 }}>
+              No animals found.
+            </Text>
+          ) : (
+            <View style={s.animalGrid}>
+              {filteredAnimals.map((animal) => {
+                const isDiscovered = animal.status === "discovered";
 
-                    {isDiscovered && (
-                      <View style={s.discoveredBadge}>
-                        <Ionicons name="checkmark" size={14} color={C.white} />
-                      </View>
-                    )}
-                  </View>
+                const colors =
+                  isDiscovered && animal.category
+                    ? CATEGORY_COLORS[animal.category]
+                    : LOCKED_COLORS;
 
-                  <View style={s.animalInfo}>
-                    <Text
-                      style={[s.animalName, { color: colors.text }]}
-                      numberOfLines={1}
-                    >
-                      {isDiscovered ? animal.name : "Unknown Animal"}
-                    </Text>
+                return (
+                  <PressableScale
+                    key={animal.id}
+                    onPress={() => handleAnimalPress(animal)}
+                    style={[
+                      s.animalCard,
+                      {
+                        width: cardWidth,
+                        backgroundColor: colors.background,
+                        borderColor: colors.background,
+                      },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isDiscovered
+                        ? `${animal.name}, discovered`
+                        : "Locked animal"
+                    }
+                  >
+                    <View style={s.imageContainer}>
+                      <Image
+                        source={{ uri: animal.image }}
+                        style={[s.animalImage, !isDiscovered && s.lockedImage]}
+                        resizeMode="cover"
+                      />
 
-                    <Text
-                      style={[
-                        s.animalStatus,
-                        {
-                          color: colors.secondary,
-                          fontStyle: "italic",
-                        },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {isDiscovered ? animal.scientific : "Scan to unlock"}
-                    </Text>
+                      {!isDiscovered && (
+                        <View style={s.lockBadge}>
+                          <Ionicons
+                            name="lock-closed"
+                            size={16}
+                            color={C.white}
+                          />
+                        </View>
+                      )}
 
-                    {isDiscovered && animal.environmentTags.length > 0 && (
-                      <Text style={s.habitatTags} numberOfLines={2}>
-                        {animal.environmentTags.join(" · ")}
+                      {isDiscovered && (
+                        <View style={s.discoveredBadge}>
+                          <Ionicons
+                            name="checkmark"
+                            size={14}
+                            color={C.white}
+                          />
+                        </View>
+                      )}
+                    </View>
+
+                    <View style={s.animalInfo}>
+                      <Text
+                        style={[s.animalName, { color: colors.text }]}
+                        numberOfLines={2}
+                      >
+                        {isDiscovered ? animal.name : "Unknown Animal"}
                       </Text>
-                    )}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
 
-        <View style={s.bottomSpacing} />
-      </View>
-    </ScrollView>
+                      <Text
+                        style={[
+                          s.animalStatus,
+                          { color: colors.secondary },
+                          isDiscovered && s.scientificName,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {isDiscovered ? animal.scientific : "Scan to unlock"}
+                      </Text>
+
+                      {isDiscovered && animal.environmentTags.length > 0 && (
+                        <Text style={s.habitatTags} numberOfLines={2}>
+                          {animal.environmentTags.join(" · ")}
+                        </Text>
+                      )}
+                    </View>
+                  </PressableScale>
+                );
+              })}
+            </View>
+          )}
+
+          <View style={s.bottomSpacing} />
+        </View>
+      </ScrollView>
+
+      {/* Filters & Sort bottom sheet */}
+      <Modal
+        visible={sheetVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSheetVisible(false)}
+      >
+        <View style={s.sheetOverlay}>
+          <Pressable
+            style={s.sheetBackdrop}
+            onPress={() => setSheetVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close filters"
+          />
+
+          <View
+            style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}
+          >
+            <View style={s.sheetHandle} />
+
+            <View style={s.sheetHeader}>
+              <Ionicons name="options-outline" size={26} color={C.teal} />
+              <Text style={s.sheetTitle}>Filters & Sort</Text>
+
+              <PressableScale
+                onPress={() => setSheetVisible(false)}
+                style={s.closeButton}
+                accessibilityRole="button"
+                accessibilityLabel="Close filters"
+              >
+                <Ionicons name="close" size={22} color={C.text} />
+              </PressableScale>
+            </View>
+
+            <ScrollView
+              style={s.sheetBody}
+              showsVerticalScrollIndicator={false}
+            >
+              <Text style={s.sheetLabel}>Discovery Status</Text>
+              <View style={s.optionRow}>
+                {FILTERS.map((filter) => {
+                  const isActive = draftFilter === filter;
+
+                  return (
+                    <PressableScale
+                      key={filter}
+                      onPress={() => setDraftFilter(filter)}
+                      style={[s.option, isActive && s.activeOption]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isActive }}
+                    >
+                      <Text
+                        style={[s.optionText, isActive && s.activeOptionText]}
+                      >
+                        {filter}
+                      </Text>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+
+              <Text style={s.sheetLabel}>Animal Category</Text>
+              <View style={s.optionRow}>
+                {CATEGORY_OPTIONS.map(({ value, icon }) => {
+                  const isActive = draftCategory === value;
+
+                  return (
+                    <PressableScale
+                      key={value}
+                      onPress={() => setDraftCategory(value)}
+                      style={[s.option, isActive && s.activeOption]}
+                      accessibilityRole="button"
+                      accessibilityLabel={value}
+                      accessibilityState={{ selected: isActive }}
+                    >
+                      {icon && <Text style={s.optionIcon}>{icon}</Text>}
+                      <Text
+                        style={[s.optionText, isActive && s.activeOptionText]}
+                        numberOfLines={1}
+                      >
+                        {value}
+                      </Text>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+
+              <View style={s.divider} />
+
+              <Text style={s.sheetLabel}>Sort By</Text>
+              <View style={s.optionRow}>
+                {SORT_OPTIONS.map(({ value, label, icon }) => {
+                  const isActive = draftSort === value;
+
+                  return (
+                    <PressableScale
+                      key={value}
+                      onPress={() => setDraftSort(value)}
+                      style={[s.option, isActive && s.activeSortOption]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isActive }}
+                    >
+                      <Ionicons
+                        name={icon}
+                        size={18}
+                        color={isActive ? C.teal : "#52645C"}
+                      />
+                      <Text
+                        style={[
+                          s.optionText,
+                          isActive && s.activeSortOptionText,
+                        ]}
+                        numberOfLines={2}
+                      >
+                        {label}
+                      </Text>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+            </ScrollView>
+
+            <View style={s.sheetActions}>
+              <PressableScale
+                onPress={clearDraft}
+                style={[s.actionButton, s.clearButton]}
+                accessibilityRole="button"
+              >
+                <Ionicons name="refresh" size={18} color="#52645C" />
+                <Text style={s.clearButtonText}>Clear All</Text>
+              </PressableScale>
+
+              <PressableScale
+                onPress={applyFilters}
+                style={[s.actionButton, s.applyButton]}
+                accessibilityRole="button"
+              >
+                <Text style={s.applyButtonText}>Apply Filters</Text>
+              </PressableScale>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   container: {
     flex: 1,
     backgroundColor: C.bg,
   },
+  safe: {
+    flex: 1,
+    backgroundColor: C.teal,
+  },
+  scrollContent: {
+    paddingBottom: 20,
+  },
+
+  // ==========================================
+  // HERO & HEADER
+  // ==========================================
   hero: {
     backgroundColor: C.teal,
     paddingTop: 20,
     paddingHorizontal: 22,
-    paddingBottom: 24,
+    paddingBottom: 62,
     borderBottomLeftRadius: 30,
     borderBottomRightRadius: 30,
+    overflow: "hidden",
+  },
+  leafLarge: {
+    position: "absolute",
+    right: -30,
+    bottom: -25,
+    color: "rgba(0,50,40,0.22)",
+  },
+  leafSmall: {
+    position: "absolute",
+    right: 70,
+    top: -15,
+    color: "rgba(255,255,255,0.08)",
+    transform: [{ rotate: "-35deg" }],
   },
   header: {
     flexDirection: "row",
@@ -547,13 +882,16 @@ const s = StyleSheet.create({
   },
   headerTitle: {
     color: C.white,
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: "900",
+    letterSpacing: -0.5,
   },
   headerSubtitle: {
     color: "rgba(255,255,255,0.85)",
     fontSize: 13,
-    marginTop: 5,
+    fontWeight: "500",
+    lineHeight: 19,
+    marginTop: 6,
   },
   headerIcon: {
     width: 48,
@@ -563,12 +901,23 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+
+  // ==========================================
+  // DISCOVERY PROGRESS
+  // ==========================================
   progressCard: {
     backgroundColor: C.white,
-    borderRadius: 18,
-    padding: 16,
+    borderRadius: 24,
+    padding: 20,
+    marginHorizontal: 18,
+    marginTop: -62,
     borderWidth: 1,
     borderColor: C.border,
+    shadowColor: "#1C2B23",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 3,
   },
   progressTop: {
     flexDirection: "row",
@@ -582,22 +931,33 @@ const s = StyleSheet.create({
   },
   progressCount: {
     color: C.text,
-    fontSize: 29,
+    fontSize: 30,
     fontWeight: "900",
+    letterSpacing: -0.7,
     marginTop: 5,
   },
   progressMessage: {
     color: C.teal,
     fontSize: 12,
-    marginTop: 3,
+    fontWeight: "600",
+    marginTop: 4,
   },
-  progressIcon: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: C.pale,
+  scanButton: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    backgroundColor: C.orange,
+    borderWidth: 1,
+    borderColor: "#F45C3B",
+    borderBottomWidth: 4,
+    borderBottomColor: "#D94D30",
     alignItems: "center",
     justifyContent: "center",
+    shadowColor: "#D94D30",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 5,
   },
   progressTrack: {
     height: 8,
@@ -610,9 +970,13 @@ const s = StyleSheet.create({
     backgroundColor: C.teal,
     borderRadius: 4,
   },
+
+  // ==========================================
+  // COLLECTION SECTION
+  // ==========================================
   collectionContent: {
     paddingHorizontal: 22,
-    paddingTop: 24,
+    paddingTop: 20,
   },
   sectionHeader: {
     flexDirection: "row",
@@ -629,48 +993,27 @@ const s = StyleSheet.create({
     color: C.muted,
     fontSize: 12,
   },
-  filterContainer: {
+
+  // ==========================================
+  // SEARCH AND FILTER BUTTON
+  // ==========================================
+  searchRow: {
     flexDirection: "row",
-    gap: 9,
+    alignItems: "center",
+    gap: 11,
     marginBottom: 20,
   },
-  filterButton: {
-    paddingHorizontal: 17,
-    paddingVertical: 10,
-    borderRadius: 22,
-    backgroundColor: C.white,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  activeFilterButton: {
-    backgroundColor: C.teal,
-    borderColor: C.teal,
-  },
-  filterText: {
-    color: "#52645C",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  activeFilterText: {
-    color: C.white,
-  },
-  animalGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    rowGap: 15,
-  },
   searchContainer: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: C.white,
     borderWidth: 1,
     borderColor: C.border,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    height: 48,
-    gap: 10,
-    marginBottom: 18,
+    borderRadius: 25,
+    paddingHorizontal: 16,
+    height: 50,
+    gap: 11,
   },
   searchInput: {
     flex: 1,
@@ -678,52 +1021,203 @@ const s = StyleSheet.create({
     fontSize: 13,
     paddingVertical: 0,
   },
-  categoryLabel: {
+  filterToggle: {
+    width: 50,
+    height: 50,
+    borderRadius: 18,
+    backgroundColor: C.pale,
+    borderWidth: 1,
+    borderColor: C.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  filterBadge: {
+    position: "absolute",
+    top: -5,
+    right: -5,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: C.teal,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  filterBadgeText: {
+    color: C.white,
+    fontSize: 11,
+    fontWeight: "800",
+  },
+
+  // ==========================================
+  // BOTTOM SHEET
+  // ==========================================
+  sheetOverlay: {
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  sheetBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: "rgba(28,43,35,0.25)",
+  },
+  sheet: {
+    maxHeight: "85%",
+    backgroundColor: C.white,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+  },
+  sheetHandle: {
+    alignSelf: "center",
+    width: 48,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: "#C9CECC",
+    marginBottom: 12,
+  },
+  sheetHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 16,
+  },
+  sheetTitle: {
+    flex: 1,
     color: C.text,
-    fontSize: 14,
+    fontSize: 19,
+    fontWeight: "900",
+  },
+  closeButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "#F0F1F0",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheetBody: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  sheetLabel: {
+    color: C.text,
+    fontSize: 15,
     fontWeight: "800",
     marginBottom: 10,
   },
-  categoryFilterContainer: {
+
+  // ==========================================
+  // SHEET OPTIONS (equal width and height)
+  // ==========================================
+  optionRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
     gap: 8,
-    marginBottom: 20,
+    marginBottom: 18,
   },
-  categoryFilterButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 20,
-    backgroundColor: C.white,
+  option: {
+    flex: 1,
+    height: 58,
+    borderRadius: 18,
+    backgroundColor: "#F7F8F7",
     borderWidth: 1,
     borderColor: C.border,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+    gap: 3,
   },
-  activeCategoryFilterButton: {
+  activeOption: {
+    backgroundColor: C.teal,
+    borderColor: C.teal,
+  },
+  activeSortOption: {
     backgroundColor: C.pale,
     borderColor: C.teal,
   },
-  categoryFilterText: {
+  optionIcon: {
+    fontSize: 16,
+  },
+  optionText: {
     color: "#52645C",
     fontSize: 12,
     fontWeight: "700",
+    textAlign: "center",
   },
-  activeCategoryFilterText: {
+  activeOptionText: {
+    color: C.white,
+  },
+  activeSortOptionText: {
     color: C.teal,
   },
+  divider: {
+    height: 1,
+    backgroundColor: C.border,
+    marginBottom: 14,
+  },
+  sheetActions: {
+    flexDirection: "row",
+    gap: 10,
+    borderTopWidth: 1,
+    borderTopColor: C.border,
+    paddingTop: 14,
+  },
+  actionButton: {
+    flex: 1,
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  clearButton: {
+    backgroundColor: C.white,
+    borderColor: "#C9CECC",
+  },
+  clearButtonText: {
+    color: "#52645C",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  applyButton: {
+    backgroundColor: C.teal,
+    borderColor: C.teal,
+  },
+  applyButtonText: {
+    color: C.white,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+
+  // ==========================================
+  // ANIMAL GRIDS AND CARDS
+  // ==========================================
+  animalGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-start",
+    columnGap: 14,
+    rowGap: 15,
+  },
   animalCard: {
-    width: "48%",
-    borderRadius: 15,
-    padding: 9,
+    borderRadius: 18,
+    padding: 8,
     overflow: "hidden",
     borderWidth: 1.5,
   },
-  pressedCard: {
-    opacity: 0.8,
-  },
+
+  // ==========================================
+  // ANIMAL CARD IMAGES
+  // ==========================================
   imageContainer: {
     width: "100%",
     aspectRatio: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     overflow: "hidden",
     backgroundColor: C.pale,
   },
@@ -732,38 +1226,52 @@ const s = StyleSheet.create({
     height: "100%",
   },
   lockedImage: {
-    opacity: 0.45,
+    opacity: 0.6,
   },
-  lockOverlay: {
-    ...StyleSheet.absoluteFill,
+  lockBadge: {
+    position: "absolute",
+    right: 8,
+    bottom: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "rgba(28,43,35,0.75)",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(28,43,35,0.15)",
   },
   discoveredBadge: {
     position: "absolute",
     top: 8,
     right: 8,
-    width: 25,
-    height: 25,
+    width: 26,
+    height: 26,
     borderRadius: 13,
+    borderWidth: 2,
+    borderColor: C.white,
     backgroundColor: C.teal,
     alignItems: "center",
     justifyContent: "center",
   },
+
+  // ==========================================
+  // ANIMAL CARD INFORMATION
+  // ==========================================
   animalInfo: {
     paddingHorizontal: 3,
     paddingTop: 11,
     paddingBottom: 5,
   },
   animalName: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "800",
   },
   animalStatus: {
     fontSize: 11,
     fontWeight: "700",
     marginTop: 5,
+  },
+  scientificName: {
+    fontStyle: "italic",
   },
   habitatTags: {
     color: "#52645C",
@@ -772,6 +1280,10 @@ const s = StyleSheet.create({
     marginTop: 6,
     lineHeight: 15,
   },
+
+  // ==========================================
+  // BUTTON AND SPACING
+  // ==========================================
   retryButton: {
     backgroundColor: C.teal,
     paddingHorizontal: 18,
@@ -784,8 +1296,5 @@ const s = StyleSheet.create({
   },
   bottomSpacing: {
     height: 25,
-  },
-  scrollContent: {
-    paddingBottom: 20,
   },
 });

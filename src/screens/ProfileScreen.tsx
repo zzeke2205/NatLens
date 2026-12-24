@@ -1,20 +1,73 @@
 import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { StatusBar } from "expo-status-bar";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
   Image,
   Modal,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+
+const C = {
+  teal: "#34857B",
+  tealDark: "#286C64",
+  pale: "#E9F1F0",
+  orange: "#FF6A48",
+  yellow: "#F5B82E",
+  red: "#C0392B",
+  white: "#FFFFFF",
+  bg: "#F7F6F2",
+  text: "#1C2B23",
+  textSoft: "#52645C",
+  muted: "#8E9A94",
+  border: "#E5EAE8",
+  disabled: "#9CA3A0",
+  whiteSoft: "rgba(255,255,255,0.8)",
+  whiteFaint: "rgba(255,255,255,0.14)",
+  leafDark: "rgba(0,50,40,0.25)",
+  leafLight: "rgba(255,255,255,0.1)",
+  overlay: "rgba(28,43,35,0.4)",
+  lockBadge: "rgba(28,43,35,0.7)",
+};
+
+// Soft backgrounds that rotate across the collection tiles
+const TILE_COLORS = ["#CDEBDD", "#D8E7F6", "#FBE3CD"];
+
+// Two rows of three before "Show more"
+const PREVIEW_COUNT = 6;
+
+const TABS: {
+  name: CollectionTab;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { name: "Avatars", icon: "paw" },
+  { name: "Frames", icon: "image" },
+  { name: "Badges", icon: "ribbon" },
+];
 
 type UserProfile = {
   id: string;
@@ -69,6 +122,46 @@ type ShowcasedBadge = {
   display_order: number;
 };
 
+// ==========================================
+// PRESSABLE SCALE ANIMATION
+// ==========================================
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+type PressableScaleProps = Omit<PressableProps, "style"> & {
+  style?: StyleProp<ViewStyle>;
+  pressedScale?: number;
+};
+
+function PressableScale({
+  style,
+  pressedScale = 0.96,
+  onPressIn,
+  onPressOut,
+  ...props
+}: PressableScaleProps) {
+  const scale = useSharedValue(1);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.get() }],
+  }));
+
+  return (
+    <AnimatedPressable
+      {...props}
+      onPressIn={(event) => {
+        scale.set(withTiming(pressedScale, { duration: 90 }));
+        onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        scale.set(withTiming(1, { duration: 150 }));
+        onPressOut?.(event);
+      }}
+      style={[style, animatedStyle]}
+    />
+  );
+}
+
 export default function ProfileScreen() {
   const [cosmetics, setCosmetics] = useState<Cosmetic[]>([]);
   const [ownedCosmeticIds, setOwnedCosmeticIds] = useState<string[]>([]);
@@ -104,6 +197,15 @@ export default function ProfileScreen() {
 
   // Account menu visibility
   const [settingsMenuVisible, setSettingsMenuVisible] = useState(false);
+
+  // Collection display
+  const [expanded, setExpanded] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const collectionY = useRef(0);
+
+  const { width: screenWidth } = useWindowDimensions();
+  const tileWidth = Math.floor((screenWidth - 36 - 20) / 3);
 
   useFocusEffect(
     useCallback(() => {
@@ -576,36 +678,6 @@ export default function ProfileScreen() {
     );
   };
 
-  // Visitor Information
-  const openVisitorInformation = () => {
-    setSettingsMenuVisible(false);
-
-    Alert.alert(
-      "Visitor Information",
-      "Visitor information is currently available from the Home screen.",
-      [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
-        {
-          text: "Open Home",
-          onPress: () => router.replace("/(tabs)"),
-        },
-      ],
-    );
-  };
-
-  // App Settings placeholder
-  const openSettings = () => {
-    setSettingsMenuVisible(false);
-
-    Alert.alert(
-      "App Settings",
-      "App preferences and information will be available here in a future update.",
-    );
-  };
-
   // Equip avatar
   const equipAvatar = async (item: Cosmetic) => {
     if (!ownedCosmeticIds.includes(item.id)) {
@@ -700,7 +772,7 @@ export default function ProfileScreen() {
     }
   };
 
-  // Add or remove a showcased badge
+  // Showcase one badge, or remove it
   const toggleShowcaseBadge = async (badge: Badge) => {
     if (!ownedBadgeIds.includes(badge.id)) {
       Alert.alert("Locked", "You haven't unlocked this badge yet.");
@@ -709,63 +781,38 @@ export default function ProfileScreen() {
 
     if (updatingBadge) return;
 
-    const existingBadge = showcasedBadges.find(
-      (item) => item.badge_id === badge.id,
-    );
+    const isShowcased = showcasedBadge?.id === badge.id;
 
     try {
       setUpdatingBadge(true);
 
-      if (existingBadge) {
-        const { error: deleteError } = await supabase
-          .from("user_showcased_badges")
-          .delete()
-          .eq("user_id", profile!.id)
-          .eq("badge_id", badge.id);
+      // Clear the current showcase first, including any older extra badges
+      const { error: deleteError } = await supabase
+        .from("user_showcased_badges")
+        .delete()
+        .eq("user_id", profile!.id);
 
-        if (deleteError) throw deleteError;
+      if (deleteError) throw deleteError;
 
-        setShowcasedBadges((previous) =>
-          previous.filter((item) => item.badge_id !== badge.id),
-        );
+      setShowcasedBadges([]);
 
+      if (isShowcased) {
         Alert.alert("Badge Removed", `${badge.name} is no longer showcased.`);
-      } else {
-        if (showcasedBadges.length >= 5) {
-          Alert.alert(
-            "Showcase Full",
-            "You can showcase a maximum of five badges. Remove one before adding another.",
-          );
-          return;
-        }
-
-        const usedOrders = new Set(
-          showcasedBadges.map((item) => item.display_order),
-        );
-
-        let nextOrder = 1;
-
-        while (usedOrders.has(nextOrder) && nextOrder <= 5) {
-          nextOrder++;
-        }
-
-        const { error: insertError } = await supabase
-          .from("user_showcased_badges")
-          .insert({
-            user_id: profile!.id,
-            badge_id: badge.id,
-            display_order: nextOrder,
-          });
-
-        if (insertError) throw insertError;
-
-        setShowcasedBadges((previous) => [
-          ...previous,
-          { badge_id: badge.id, display_order: nextOrder },
-        ]);
-
-        Alert.alert("Badge Showcased", `${badge.name} is now on your profile.`);
+        return;
       }
+
+      const { error: insertError } = await supabase
+        .from("user_showcased_badges")
+        .insert({
+          user_id: profile!.id,
+          badge_id: badge.id,
+          display_order: 1,
+        });
+
+      if (insertError) throw insertError;
+
+      setShowcasedBadges([{ badge_id: badge.id, display_order: 1 }]);
+      Alert.alert("Badge Showcased", `${badge.name} is now on your profile.`);
     } catch (err: any) {
       console.error("Badge showcase error:", err);
       Alert.alert("Error", err.message ?? "Unable to update badge showcase.");
@@ -774,344 +821,176 @@ export default function ProfileScreen() {
     }
   };
 
-  // Collection content
-  const renderCollectionContent = () => {
-    if (activeTab === "Badges") {
-      const sortedBadges = [...badges].sort((a, b) => {
-        const aOwned = ownedBadgeIds.includes(a.id);
-        const bOwned = ownedBadgeIds.includes(b.id);
-
-        return Number(bOwned) - Number(aOwned);
-      });
-
-      if (sortedBadges.length === 0) {
-        return (
-          <View style={styles.emptyContainer}>
-            <Text style={styles.emptyIcon}>🏅</Text>
-            <Text style={styles.emptyTitle}>No Badges Available</Text>
-            <Text style={styles.emptyDescription}>
-              Achievement badges will appear here when available.
-            </Text>
-          </View>
-        );
-      }
-
-      return (
-        <View>
-          <Text style={styles.badgeCount}>
-            Showcased: {showcasedBadges.length}/5
-          </Text>
-
-          <View style={styles.cosmeticGrid}>
-            {sortedBadges.map((item) => {
-              const isOwned = ownedBadgeIds.includes(item.id);
-              const isShowcased = showcasedBadges.some(
-                (badge) => badge.badge_id === item.id,
-              );
-
-              return (
-                <View
-                  key={item.id}
-                  style={[
-                    styles.cosmeticCard,
-                    !isOwned && styles.lockedCosmeticCard,
-                    isShowcased && styles.selectedCosmeticCard,
-                  ]}
-                >
-                  <View style={styles.cosmeticImageContainer}>
-                    {item.image_url ? (
-                      <Image
-                        source={{ uri: item.image_url }}
-                        style={[
-                          styles.cosmeticImage,
-                          !isOwned && styles.lockedCosmeticImage,
-                        ]}
-                        resizeMode="contain"
-                      />
-                    ) : (
-                      <View
-                        style={[
-                          styles.cosmeticImagePlaceholder,
-                          !isOwned && styles.lockedCosmeticImage,
-                        ]}
-                      >
-                        <Text style={{ fontSize: 32 }}>🏅</Text>
-                      </View>
-                    )}
-
-                    {!isOwned && (
-                      <View style={styles.lockOverlay}>
-                        <Ionicons
-                          name="lock-closed"
-                          size={25}
-                          color="#FFFFFF"
-                        />
-                      </View>
-                    )}
-                  </View>
-
-                  <Text style={styles.cosmeticName}>{item.name}</Text>
-
-                  <Text style={styles.cosmeticDescription}>
-                    {item.description ||
-                      item.requirement_description ||
-                      "An achievement badge."}
-                  </Text>
-
-                  {badgeProgress[item.id] && (
-                    <View style={styles.progressContainer}>
-                      <Text style={styles.progressLabel}>
-                        {badgeProgress[item.id].label === "Unlocked"
-                          ? "Unlocked"
-                          : badgeProgress[item.id].total > 0
-                            ? `${badgeProgress[item.id].label} completed`
-                            : badgeProgress[item.id].label}
-                      </Text>
-
-                      {badgeProgress[item.id].label !== "Unlocked" &&
-                        badgeProgress[item.id].total > 0 && (
-                          <View style={styles.progressTrack}>
-                            <View
-                              style={[
-                                styles.progressFill,
-                                {
-                                  width: `${Math.round(
-                                    badgeProgress[item.id].ratio * 100,
-                                  )}%`,
-                                },
-                              ]}
-                            />
-                          </View>
-                        )}
-                    </View>
-                  )}
-
-                  <TouchableOpacity
-                    style={[
-                      styles.equipButton,
-                      isShowcased && styles.equippedButton,
-                      !isOwned && styles.lockedEquipButton,
-                    ]}
-                    disabled={!isOwned || updatingBadge}
-                    onPress={() => toggleShowcaseBadge(item)}
-                  >
-                    <Text style={styles.equipButtonText}>
-                      {!isOwned
-                        ? "Locked"
-                        : isShowcased
-                          ? "Remove"
-                          : "Showcase"}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              );
-            })}
-          </View>
-        </View>
-      );
-    }
-
-    const selectedType = activeTab === "Avatars" ? "avatar" : "frame";
-
-    const filteredCosmetics = cosmetics
-      .filter((item) => item.cosmetic_type === selectedType)
-      .sort((a, b) => {
-        const aOwned = ownedCosmeticIds.includes(a.id);
-        const bOwned = ownedCosmeticIds.includes(b.id);
-
-        return Number(bOwned) - Number(aOwned);
-      });
-
-    if (filteredCosmetics.length === 0) {
-      return (
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyIcon}>
-            {activeTab === "Avatars" ? "🐼" : "🖼️"}
-          </Text>
-
-          <Text style={styles.emptyTitle}>
-            {activeTab === "Avatars" ? "No Avatars Yet" : "No Frames Yet"}
-          </Text>
-
-          <Text style={styles.emptyDescription}>
-            {activeTab === "Avatars"
-              ? "Unlock animal avatars through missions, rewards or animal discoveries."
-              : "Unlock avatar frames through missions and rewards."}
-          </Text>
-        </View>
-      );
-    }
-
-    return (
-      <View style={styles.cosmeticGrid}>
-        {filteredCosmetics.map((item) => {
-          const isOwned = ownedCosmeticIds.includes(item.id);
-
-          const isEquipped =
-            activeTab === "Avatars"
-              ? equippedAvatarId === item.id
-              : equippedFrameId === item.id;
-
-          return (
-            <View
-              key={item.id}
-              style={[
-                styles.cosmeticCard,
-                !isOwned && styles.lockedCosmeticCard,
-                isEquipped && styles.selectedCosmeticCard,
-              ]}
-            >
-              <View style={styles.cosmeticImageContainer}>
-                {item.image_url ? (
-                  <Image
-                    source={{ uri: item.image_url }}
-                    style={[
-                      styles.cosmeticImage,
-                      !isOwned && styles.lockedCosmeticImage,
-                    ]}
-                    resizeMode="contain"
-                  />
-                ) : (
-                  <View
-                    style={[
-                      styles.cosmeticImagePlaceholder,
-                      !isOwned && styles.lockedCosmeticImage,
-                    ]}
-                  >
-                    <Text style={{ fontSize: 32 }}>🎁</Text>
-                  </View>
-                )}
-
-                {!isOwned && (
-                  <View style={styles.lockOverlay}>
-                    <Ionicons name="lock-closed" size={25} color="#FFFFFF" />
-                  </View>
-                )}
-              </View>
-
-              <Text style={styles.cosmeticName}>{item.name}</Text>
-
-              <Text style={styles.cosmeticDescription}>
-                {item.description || "A NatLens collectible."}
-              </Text>
-
-              {cosmeticProgress[item.id] && (
-                <View style={styles.progressContainer}>
-                  <Text style={styles.progressLabel}>
-                    {cosmeticProgress[item.id].label}
-                  </Text>
-                  {cosmeticProgress[item.id].showBar && (
-                    <View style={styles.progressTrack}>
-                      <View
-                        style={[
-                          styles.progressFill,
-                          {
-                            width: `${Math.round(
-                              cosmeticProgress[item.id].ratio * 100,
-                            )}%`,
-                          },
-                        ]}
-                      />
-                    </View>
-                  )}
-                </View>
-              )}
-
-              <TouchableOpacity
-                style={[
-                  styles.equipButton,
-                  isEquipped && styles.equippedButton,
-                  !isOwned && styles.lockedEquipButton,
-                ]}
-                disabled={
-                  !isOwned ||
-                  equipping ||
-                  (activeTab === "Avatars" && isEquipped)
-                }
-                onPress={() => {
-                  if (activeTab === "Avatars") {
-                    equipAvatar(item);
-                  } else if (isEquipped) {
-                    removeFrame();
-                  } else {
-                    equipFrame(item);
-                  }
-                }}
-              >
-                <Text style={styles.equipButtonText}>
-                  {!isOwned
-                    ? "Locked"
-                    : activeTab === "Avatars"
-                      ? isEquipped
-                        ? "Equipped"
-                        : "Equip"
-                      : isEquipped
-                        ? "Remove"
-                        : "Equip"}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          );
-        })}
-      </View>
-    );
-  };
-
   const equippedAvatar = cosmetics.find((item) => item.id === equippedAvatarId);
   const equippedFrame = cosmetics.find((item) => item.id === equippedFrameId);
 
-  const displayedBadges = showcasedBadges
+  // Older accounts may have several rows; the first one is shown
+  const showcasedId = showcasedBadges
     .slice()
-    .sort((a, b) => a.display_order - b.display_order)
-    .map((showcased) => badges.find((badge) => badge.id === showcased.badge_id))
-    .filter((badge): badge is Badge => badge !== undefined);
+    .sort((a, b) => a.display_order - b.display_order)[0]?.badge_id;
+  const showcasedBadge = badges.find((badge) => badge.id === showcasedId);
+
+  const changeTab = (tab: CollectionTab) => {
+    setActiveTab(tab);
+    setExpanded(false);
+  };
+
+  const openBadges = () => {
+    changeTab("Badges");
+    scrollRef.current?.scrollTo({ y: collectionY.current, animated: true });
+  };
+
+  // Turn avatars, frames and badges into one shape for the tiles and sheet
+  const getCollectionItems = () => {
+    if (activeTab === "Badges") {
+      return badges.map((badge) => {
+        const isOwned = ownedBadgeIds.includes(badge.id);
+        const isActive = showcasedBadge?.id === badge.id;
+        const progress = badgeProgress[badge.id];
+        const hasBar = !isOwned && (progress?.total ?? 0) > 0;
+
+        return {
+          id: badge.id,
+          name: badge.name,
+          description:
+            badge.description ||
+            badge.requirement_description ||
+            "An achievement badge.",
+          imageUrl: badge.image_url,
+          emoji: "🏅",
+          isOwned,
+          isActive,
+          status: !isOwned ? "Locked" : isActive ? "Showcased" : "Owned",
+          progressLabel: hasBar
+            ? `${progress.label} completed`
+            : (progress?.label ?? ""),
+          showBar: hasBar,
+          ratio: progress?.ratio ?? 0,
+          actionLabel: !isOwned
+            ? "Locked"
+            : isActive
+              ? "Remove from profile"
+              : "Showcase",
+          disabled: !isOwned || updatingBadge,
+          onAction: () => toggleShowcaseBadge(badge),
+        };
+      });
+    }
+
+    const isAvatarTab = activeTab === "Avatars";
+
+    return cosmetics
+      .filter(
+        (item) => item.cosmetic_type === (isAvatarTab ? "avatar" : "frame"),
+      )
+      .map((item) => {
+        const isOwned = ownedCosmeticIds.includes(item.id);
+        const isActive = isAvatarTab
+          ? equippedAvatarId === item.id
+          : equippedFrameId === item.id;
+        const progress = cosmeticProgress[item.id];
+
+        return {
+          id: item.id,
+          name: item.name,
+          description: item.description || "A NatLens collectible.",
+          imageUrl: item.image_url,
+          emoji: "🎁",
+          isOwned,
+          isActive,
+          status: !isOwned ? "Locked" : isActive ? "Equipped" : "Owned",
+          progressLabel: progress?.label ?? "",
+          showBar: progress?.showBar ?? false,
+          ratio: progress?.ratio ?? 0,
+          actionLabel: !isOwned
+            ? "Locked"
+            : isActive
+              ? isAvatarTab
+                ? "Equipped"
+                : "Remove"
+              : "Equip",
+          disabled: !isOwned || equipping || (isAvatarTab && isActive),
+          onAction: () => {
+            if (isAvatarTab) {
+              equipAvatar(item);
+            } else if (isActive) {
+              removeFrame();
+            } else {
+              equipFrame(item);
+            }
+          },
+        };
+      });
+  };
+
+  // Equipped or showcased first, then owned, then locked
+  const collectionItems = getCollectionItems().sort(
+    (a, b) =>
+      Number(b.isActive) - Number(a.isActive) ||
+      Number(b.isOwned) - Number(a.isOwned),
+  );
+  const visibleItems = expanded
+    ? collectionItems
+    : collectionItems.slice(0, PREVIEW_COUNT);
+  const selectedItem = collectionItems.find((item) => item.id === selectedId);
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.center}>
-        <ActivityIndicator size="large" color="#2E8B57" />
-        <Text style={styles.loadingText}>Loading profile...</Text>
+      <SafeAreaView style={s.center}>
+        <ActivityIndicator size="large" color={C.teal} />
+        <Text style={s.loadingText}>Loading profile...</Text>
       </SafeAreaView>
     );
   }
 
   if (error || !profile) {
     return (
-      <SafeAreaView style={styles.center}>
-        <Text style={styles.errorText}>{error ?? "Profile not found."}</Text>
+      <SafeAreaView style={s.center}>
+        <Text style={s.errorText}>{error ?? "Profile not found."}</Text>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
-        {/* Profile Heading and Settings Button */}
-        <View style={styles.headingRow}>
-          <Text style={styles.heading}>My Profile</Text>
+    <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
+      <StatusBar style="light" />
+      <ScrollView
+        ref={scrollRef}
+        style={s.container}
+        contentContainerStyle={s.content}
+        showsVerticalScrollIndicator={false}
+        overScrollMode="always"
+      >
+        {/* Teal header */}
+        <View style={s.hero}>
+          <Ionicons name="leaf" size={150} style={s.leafLeft} />
+          <Ionicons name="leaf" size={190} style={s.leafRight} />
+          <Ionicons name="leaf" size={80} style={s.leafSmall} />
 
-          <TouchableOpacity
-            style={styles.settingsButton}
+          <Text style={s.heading}>My Profile</Text>
+          <Text style={s.subheading}>Explore. Collect. Earn.</Text>
+
+          <PressableScale
+            style={s.settingsButton}
             onPress={() => setSettingsMenuVisible(true)}
-            accessibilityLabel="Open account and settings menu"
+            pressedScale={0.9}
+            accessibilityRole="button"
+            accessibilityLabel="Open account settings menu"
           >
-            <Text style={styles.settingsIcon}>⚙️</Text>
-          </TouchableOpacity>
-        </View>
+            <Ionicons name="settings-sharp" size={22} color={C.white} />
+          </PressableScale>
 
-        {/* Profile Header */}
-        <View style={styles.profileHeader}>
-          <View style={styles.avatarDisplay}>
-            <View style={styles.avatarFrame}>
-              <View style={styles.avatarPlaceholder}>
+          <View style={s.avatarDisplay}>
+            <View style={s.avatarFrame}>
+              <View style={s.avatarPlaceholder}>
                 {equippedAvatar?.image_url ? (
                   <Image
                     source={{ uri: equippedAvatar.image_url }}
-                    style={styles.profileAvatarImage}
+                    style={s.profileAvatarImage}
                     resizeMode="contain"
                   />
                 ) : (
-                  <Text style={styles.avatarText}>🐼</Text>
+                  <Text style={s.avatarText}>🐼</Text>
                 )}
               </View>
             </View>
@@ -1119,261 +998,477 @@ export default function ProfileScreen() {
             {equippedFrame?.image_url && (
               <Image
                 source={{ uri: equippedFrame.image_url }}
-                style={styles.profileFrameImage}
+                style={s.profileFrameImage}
                 resizeMode="contain"
               />
             )}
           </View>
 
-          <Text style={styles.displayName}>
+          <Text style={s.displayName}>
             {profile.display_name || profile.username || "Explorer"}
           </Text>
+          <Text style={s.username}>@{profile.username || "user"}</Text>
 
-          <Text style={styles.username}>@{profile.username || "user"}</Text>
+          {/* The one showcased badge */}
+          <PressableScale
+            style={s.badgePill}
+            onPress={openBadges}
+            pressedScale={0.9}
+            accessibilityRole="button"
+            accessibilityLabel={
+              showcasedBadge
+                ? `Showcased badge: ${showcasedBadge.name}. Change badge`
+                : "Choose a badge to showcase"
+            }
+          >
+            {showcasedBadge?.image_url ? (
+              <Image
+                source={{ uri: showcasedBadge.image_url }}
+                style={s.badgePillImage}
+                resizeMode="contain"
+              />
+            ) : (
+              <Ionicons name="ribbon" size={20} color={C.yellow} />
+            )}
+            <Text style={s.badgePillText} numberOfLines={1}>
+              {showcasedBadge?.name ?? "Choose a badge"}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={C.whiteSoft} />
+          </PressableScale>
         </View>
 
-        {/* Profile Statistics */}
-        <View style={styles.statsContainer}>
-          <View style={styles.statItem}>
-            <Text style={styles.statNumber}>{profile.total_points}</Text>
-            <Text style={styles.statLabel}>Points</Text>
-          </View>
-
-          <View style={styles.statItem}>
-            <Text style={styles.statNumber}>{profile.token_balance}</Text>
-            <Text style={styles.statLabel}>Tokens</Text>
-          </View>
-
-          <View style={styles.statItem}>
-            <Text style={styles.statNumber}>{collectedCount}</Text>
-            <Text style={styles.statLabel}>Animals</Text>
-          </View>
-
-          <View style={styles.statItem}>
-            <Text style={styles.statNumber}>{completedCount}</Text>
-            <Text style={styles.statLabel}>Missions</Text>
-          </View>
+        {/* Profile statistics, overlapping the header */}
+        <View style={s.statsCard}>
+          {(
+            [
+              ["star", C.yellow, profile.total_points, "Points"],
+              ["disc", C.orange, profile.token_balance, "Tokens"],
+              ["paw", C.teal, collectedCount, "Animals"],
+              ["flag", C.teal, completedCount, "Missions"],
+            ] as const
+          ).map(([icon, color, value, label], index) => (
+            <View key={label} style={[s.statItem, index > 0 && s.statDivider]}>
+              <Ionicons name={icon} size={26} color={color} />
+              <Text style={s.statNumber}>{value}</Text>
+              <Text style={s.statLabel}>{label}</Text>
+            </View>
+          ))}
         </View>
 
-        {/* Showcased Badges */}
-        {displayedBadges.length > 0 && (
-          <View style={styles.showcasedSection}>
-            <Text style={styles.sectionTitle}>Showcased Badges</Text>
+        {/* Collection */}
+        <View
+          style={s.collectionSection}
+          onLayout={(event) => {
+            collectionY.current = event.nativeEvent.layout.y;
+          }}
+        >
+          <Text style={s.sectionTitle}>My Collection</Text>
 
-            <View style={styles.showcasedBadgeList}>
-              {displayedBadges.map((badge) => (
-                <View key={badge.id} style={styles.showcasedBadgeItem}>
-                  {badge.image_url ? (
-                    <Image
-                      source={{ uri: badge.image_url }}
-                      style={styles.showcasedBadgeImage}
-                      resizeMode="contain"
-                    />
-                  ) : (
-                    <View style={styles.showcasedBadgePlaceholder}>
-                      <Text style={{ fontSize: 28 }}>🏅</Text>
-                    </View>
-                  )}
+          <View style={s.tabContainer}>
+            {TABS.map(({ name, icon }) => {
+              const isActive = activeTab === name;
 
-                  <Text style={styles.showcasedBadgeName} numberOfLines={2}>
-                    {badge.name}
+              return (
+                <PressableScale
+                  key={name}
+                  style={[s.tab, isActive && s.activeTab]}
+                  onPress={() => changeTab(name)}
+                  pressedScale={0.9}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isActive }}
+                >
+                  <Ionicons
+                    name={icon}
+                    size={17}
+                    color={isActive ? C.white : C.muted}
+                  />
+                  <Text style={[s.tabText, isActive && s.activeTabText]}>
+                    {name}
                   </Text>
-                </View>
+                </PressableScale>
+              );
+            })}
+          </View>
+
+          {collectionItems.length === 0 ? (
+            <View style={s.emptyContainer}>
+              <Ionicons
+                name={TABS.find((tab) => tab.name === activeTab)!.icon}
+                size={42}
+                color={C.teal}
+              />
+              <Text style={s.emptyTitle}>No {activeTab} Yet</Text>
+              <Text style={s.emptyDescription}>
+                {activeTab === "Badges"
+                  ? "Achievement badges will appear here when available."
+                  : activeTab === "Avatars"
+                    ? "Unlock animal avatars through missions, rewards or animal discoveries."
+                    : "Unlock avatar frames through missions and rewards."}
+              </Text>
+            </View>
+          ) : (
+            <View style={s.grid}>
+              {visibleItems.map((item, index) => (
+                <PressableScale
+                  key={item.id}
+                  style={{ width: tileWidth }}
+                  onPress={() => setSelectedId(item.id)}
+                  pressedScale={0.9}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.name}, ${item.status}. View details`}
+                >
+                  <View
+                    style={[
+                      s.tile,
+                      {
+                        backgroundColor: item.isOwned
+                          ? TILE_COLORS[index % TILE_COLORS.length]
+                          : C.border,
+                      },
+                      item.isActive && s.activeTile,
+                    ]}
+                  >
+                    {item.imageUrl ? (
+                      <Image
+                        source={{ uri: item.imageUrl }}
+                        style={[s.tileImage, !item.isOwned && s.lockedImage]}
+                        resizeMode="contain"
+                      />
+                    ) : (
+                      <Text
+                        style={[s.tileEmoji, !item.isOwned && s.lockedImage]}
+                      >
+                        {item.emoji}
+                      </Text>
+                    )}
+
+                    {!item.isOwned && (
+                      <View style={s.lockBadge}>
+                        <Ionicons
+                          name="lock-closed"
+                          size={13}
+                          color={C.white}
+                        />
+                      </View>
+                    )}
+
+                    <View
+                      style={[
+                        s.statusPill,
+                        item.isActive && s.statusPillActive,
+                        !item.isOwned && s.statusPillLocked,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          s.statusText,
+                          (item.isActive || !item.isOwned) && s.statusTextLight,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {item.status}
+                        {item.isActive ? " ✓" : ""}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text style={s.tileName} numberOfLines={2}>
+                    {item.name}
+                  </Text>
+                </PressableScale>
               ))}
             </View>
-          </View>
-        )}
+          )}
 
-        {/* Collection Section */}
-        <View style={styles.collectionSection}>
-          <Text style={styles.sectionTitle}>My Collection</Text>
-
-          <View style={styles.tabContainer}>
-            {(["Avatars", "Frames", "Badges"] as CollectionTab[]).map((tab) => (
-              <TouchableOpacity
-                key={tab}
-                style={[styles.tab, activeTab === tab && styles.activeTab]}
-                onPress={() => setActiveTab(tab)}
-              >
-                <Text
-                  style={[
-                    styles.tabText,
-                    activeTab === tab && styles.activeTabText,
-                  ]}
-                >
-                  {tab}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {renderCollectionContent()}
+          {collectionItems.length > PREVIEW_COUNT && (
+            <TouchableOpacity
+              style={s.showMoreButton}
+              onPress={() => setExpanded((previous) => !previous)}
+              accessibilityRole="button"
+            >
+              <Text style={s.showMoreText}>
+                {expanded
+                  ? "Show less"
+                  : `Show more (${collectionItems.length - PREVIEW_COUNT})`}
+              </Text>
+              <Ionicons
+                name={expanded ? "chevron-up" : "chevron-down"}
+                size={17}
+                color={C.teal}
+              />
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
 
-      {/* Account and Settings Menu */}
-      <Modal
-        visible={settingsMenuVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSettingsMenuVisible(false)}
+      {/* Item details */}
+      <BottomSheet
+        visible={Boolean(selectedItem)}
+        onClose={() => setSelectedId(null)}
       >
-        <View style={styles.modalOverlay}>
-          <Pressable
-            style={styles.modalBackdrop}
-            onPress={() => setSettingsMenuVisible(false)}
-          />
-
-          <View style={styles.menuContainer}>
-            <View style={styles.menuHandle} />
-
-            <View style={styles.menuHeadingRow}>
-              <Text style={styles.menuTitle}>Account & Settings</Text>
-
-              <TouchableOpacity
-                onPress={() => setSettingsMenuVisible(false)}
-                style={styles.closeButton}
-              >
-                <Text style={styles.closeButtonText}>✕</Text>
-              </TouchableOpacity>
+        {selectedItem && (
+          <View style={s.detail}>
+            <View style={s.detailImageBox}>
+              {selectedItem.imageUrl ? (
+                <Image
+                  source={{ uri: selectedItem.imageUrl }}
+                  style={[s.tileImage, !selectedItem.isOwned && s.lockedImage]}
+                  resizeMode="contain"
+                />
+              ) : (
+                <Text style={s.detailEmoji}>{selectedItem.emoji}</Text>
+              )}
             </View>
 
-            <TouchableOpacity
-              style={styles.menuOption}
-              onPress={openAccountSettings}
+            <Text style={s.detailName}>{selectedItem.name}</Text>
+            <Text style={s.detailDescription}>{selectedItem.description}</Text>
+
+            {selectedItem.progressLabel !== "" && (
+              <Text style={s.progressLabel}>{selectedItem.progressLabel}</Text>
+            )}
+
+            {selectedItem.showBar && (
+              <View style={s.progressTrack}>
+                <View
+                  style={[
+                    s.progressFill,
+                    { width: `${Math.round(selectedItem.ratio * 100)}%` },
+                  ]}
+                />
+              </View>
+            )}
+
+            <PressableScale
+              style={[
+                s.actionButton,
+                selectedItem.disabled && s.actionButtonDisabled,
+              ]}
+              disabled={selectedItem.disabled}
+              onPress={selectedItem.onAction}
+              pressedScale={0.9}
+              accessibilityRole="button"
             >
-              <Text style={styles.menuOptionIcon}>👤</Text>
-              <View style={styles.menuOptionTextContainer}>
-                <Text style={styles.menuOptionTitle}>Account Settings</Text>
-                <Text style={styles.menuOptionDescription}>
-                  Edit profile and change password
-                </Text>
-              </View>
-              <Text style={styles.menuArrow}>›</Text>
-            </TouchableOpacity>
-
-            <View style={styles.menuDivider} />
-
-            <TouchableOpacity
-              style={styles.menuOption}
-              onPress={openVisitorInformation}
-            >
-              <Text style={styles.menuOptionIcon}>ℹ️</Text>
-              <View style={styles.menuOptionTextContainer}>
-                <Text style={styles.menuOptionTitle}>Visitor Information</Text>
-                <Text style={styles.menuOptionDescription}>
-                  Zoo facilities and visitor guidelines
-                </Text>
-              </View>
-              <Text style={styles.menuArrow}>›</Text>
-            </TouchableOpacity>
-
-            <View style={styles.menuDivider} />
-
-            <TouchableOpacity style={styles.menuOption} onPress={openSettings}>
-              <Text style={styles.menuOptionIcon}>⚙️</Text>
-              <View style={styles.menuOptionTextContainer}>
-                <Text style={styles.menuOptionTitle}>App Settings</Text>
-                <Text style={styles.menuOptionDescription}>
-                  App preferences and information
-                </Text>
-              </View>
-              <Text style={styles.menuArrow}>›</Text>
-            </TouchableOpacity>
-
-            <View style={styles.menuDivider} />
-
-            <TouchableOpacity
-              style={styles.menuOption}
-              onPress={handleLogout}
-              disabled={loggingOut}
-            >
-              <Text style={styles.menuOptionIcon}>🚪</Text>
-              <View style={styles.menuOptionTextContainer}>
-                <Text style={styles.logoutTitle}>
-                  {loggingOut ? "Logging Out..." : "Log Out"}
-                </Text>
-                <Text style={styles.menuOptionDescription}>
-                  Sign out of your NatLens account
-                </Text>
-              </View>
-
-              {loggingOut ? (
-                <ActivityIndicator size="small" color="#C0392B" />
-              ) : (
-                <Text style={styles.menuArrow}>›</Text>
-              )}
-            </TouchableOpacity>
+              <Text style={s.actionButtonText}>{selectedItem.actionLabel}</Text>
+            </PressableScale>
           </View>
-        </View>
-      </Modal>
+        )}
+      </BottomSheet>
+
+      {/* Settings menu */}
+      <BottomSheet
+        visible={settingsMenuVisible}
+        onClose={() => setSettingsMenuVisible(false)}
+      >
+        <Text style={s.menuTitle}>Settings</Text>
+
+        <TouchableOpacity style={s.menuOption} onPress={openAccountSettings}>
+          <View style={s.menuIcon}>
+            <Ionicons name="person" size={22} color={C.teal} />
+          </View>
+          <View style={s.menuOptionTextContainer}>
+            <Text style={s.menuOptionTitle}>Account Settings</Text>
+            <Text style={s.menuOptionDescription}>
+              Edit profile and change password
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </TouchableOpacity>
+
+        <View style={s.menuDivider} />
+
+        <TouchableOpacity
+          style={s.menuOption}
+          onPress={handleLogout}
+          disabled={loggingOut}
+        >
+          <View style={s.menuIcon}>
+            <Ionicons name="log-out-outline" size={24} color={C.red} />
+          </View>
+          <View style={s.menuOptionTextContainer}>
+            <Text style={[s.menuOptionTitle, s.logoutTitle]}>
+              {loggingOut ? "Logging Out..." : "Log Out"}
+            </Text>
+            <Text style={s.menuOptionDescription}>
+              Sign out of your NatLens account
+            </Text>
+          </View>
+          {loggingOut ? (
+            <ActivityIndicator size="small" color={C.red} />
+          ) : (
+            <Ionicons name="chevron-forward" size={20} color={C.muted} />
+          )}
+        </TouchableOpacity>
+      </BottomSheet>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+function BottomSheet({
+  visible,
+  onClose,
+  children,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
+      <View style={s.modalOverlay}>
+        <Pressable
+          style={s.modalBackdrop}
+          onPress={onClose}
+          accessibilityLabel="Close"
+        />
+
+        <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+          <View style={s.sheetHandle} />
+          <TouchableOpacity
+            style={s.closeButton}
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
+            <Ionicons name="close" size={20} color={C.textSoft} />
+          </TouchableOpacity>
+
+          <ScrollView style={s.sheetBody} bounces={false}>
+            {children}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
+  safe: {
+    flex: 1,
+    backgroundColor: C.teal,
+  },
   container: {
     flex: 1,
-    backgroundColor: "#F5F8F4",
+    backgroundColor: C.bg,
+  },
+  content: {
+    flexGrow: 1,
+    paddingBottom: 30,
   },
   center: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#F5F8F4",
+    backgroundColor: C.bg,
     padding: 24,
   },
-  content: {
-    padding: 20,
-    paddingBottom: 40,
+  loadingText: {
+    marginTop: 12,
+    color: C.muted,
   },
-  headingRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
+  errorText: {
+    color: C.red,
+    textAlign: "center",
+  },
+
+  // ==========================================
+  // PROFILE HEADER
+  // ==========================================
+  hero: {
+    backgroundColor: C.teal,
     alignItems: "center",
-    marginBottom: 24,
+    paddingTop: 16,
+    paddingHorizontal: 22,
+    paddingBottom: 62,
+    borderBottomLeftRadius: 34,
+    borderBottomRightRadius: 34,
+    overflow: "hidden",
+  },
+  leafLeft: {
+    position: "absolute",
+    left: -55,
+    top: 40,
+    color: C.leafDark,
+  },
+  leafRight: {
+    position: "absolute",
+    right: -50,
+    bottom: 50,
+    color: C.leafDark,
+    transform: [{ rotate: "-60deg" }],
+  },
+  leafSmall: {
+    position: "absolute",
+    left: 25,
+    bottom: 30,
+    color: C.leafLight,
+    transform: [{ rotate: "30deg" }],
   },
   heading: {
-    fontSize: 26,
-    fontWeight: "bold",
-    color: "#234B35",
+    color: C.white,
+    fontSize: 30,
+    fontWeight: "900",
+  },
+  subheading: {
+    color: C.whiteSoft,
+    fontSize: 13,
+    fontWeight: "600",
+    marginTop: 2,
+    marginBottom: 14,
   },
   settingsButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
+    position: "absolute",
+    top: 18,
+    right: 20,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: C.orange,
+    borderWidth: 1,
+    borderColor: "#F45C3B",
+    borderBottomWidth: 4,
+    borderBottomColor: "#D94D30",
+    alignItems: "center",
     justifyContent: "center",
-    alignItems: "center",
+    shadowColor: "#D94D30",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 5,
   },
-  settingsIcon: {
-    fontSize: 22,
-  },
-  profileHeader: {
-    alignItems: "center",
-    marginBottom: 24,
-  },
+
+  // ==========================================
+  // AVATAR & PROFILE DETAILS
+  // ==========================================
   avatarDisplay: {
     width: 132,
     height: 132,
-    position: "relative",
-    marginBottom: 14,
     justifyContent: "center",
     alignItems: "center",
+    marginBottom: 10,
   },
   avatarFrame: {
     width: 116,
     height: 116,
     borderRadius: 58,
     borderWidth: 4,
-    borderColor: "#66A879",
-    padding: 5,
-    backgroundColor: "#FFFFFF",
+    borderColor: C.white,
+    padding: 3,
+    backgroundColor: C.pale,
   },
   avatarPlaceholder: {
     flex: 1,
-    borderRadius: 50,
-    backgroundColor: "#E3F0E5",
+    borderRadius: 52,
+    backgroundColor: C.pale,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -1383,7 +1478,7 @@ const styles = StyleSheet.create({
   profileAvatarImage: {
     width: "100%",
     height: "100%",
-    borderRadius: 50,
+    borderRadius: 52,
   },
   profileFrameImage: {
     position: "absolute",
@@ -1392,339 +1487,385 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   displayName: {
-    fontSize: 22,
-    fontWeight: "bold",
-    color: "#234B35",
+    color: C.white,
+    fontSize: 23,
+    fontWeight: "900",
+    textAlign: "center",
   },
   username: {
+    color: C.whiteSoft,
     fontSize: 14,
-    color: "#78877C",
-    marginTop: 4,
+    marginTop: 2,
   },
-  statsContainer: {
+  badgePill: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    paddingVertical: 18,
-    paddingHorizontal: 8,
-    marginBottom: 28,
+    alignItems: "center",
+    gap: 8,
+    maxWidth: "85%",
+    height: 40,
+    paddingHorizontal: 16,
+    marginTop: 12,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: C.leafLight,
+    backgroundColor: C.whiteFaint,
+  },
+  badgePillImage: {
+    width: 24,
+    height: 24,
+  },
+  badgePillText: {
+    flexShrink: 1,
+    color: C.white,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+
+  // ==========================================
+  // STATISTICS
+  // ==========================================
+  statsCard: {
+    flexDirection: "row",
+    marginHorizontal: 18,
+    marginTop: -36,
+    paddingVertical: 14,
+    backgroundColor: C.white,
+    borderRadius: 22,
+    shadowColor: C.text,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
   },
   statItem: {
     flex: 1,
     alignItems: "center",
   },
-  statNumber: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#2E8B57",
+  statDivider: {
+    borderLeftWidth: 1,
+    borderLeftColor: C.border,
   },
-  statLabel: {
-    fontSize: 11,
-    color: "#78877C",
+  statNumber: {
+    color: C.text,
+    fontSize: 19,
+    fontWeight: "900",
     marginTop: 5,
   },
-  showcasedSection: {
-    marginBottom: 28,
-  },
-  showcasedBadgeList: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-start",
-    gap: 14,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-  },
-  showcasedBadgeItem: {
-    width: 76,
-    alignItems: "center",
-  },
-  showcasedBadgeImage: {
-    width: 64,
-    height: 64,
-  },
-  showcasedBadgePlaceholder: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: "#E3F0E5",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  showcasedBadgeName: {
+  statLabel: {
+    color: C.muted,
     fontSize: 11,
     fontWeight: "600",
-    color: "#234B35",
-    textAlign: "center",
-    marginTop: 6,
   },
+
+  // ==========================================
+  // COLLECTION SECTION & TABS
+  // ==========================================
   collectionSection: {
-    marginTop: 4,
+    paddingHorizontal: 18,
+    paddingTop: 26,
   },
   sectionTitle: {
+    color: C.text,
     fontSize: 20,
-    fontWeight: "bold",
-    color: "#234B35",
+    fontWeight: "900",
     marginBottom: 14,
   },
   tabContainer: {
     flexDirection: "row",
-    backgroundColor: "#E8EEE8",
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 18,
+    backgroundColor: C.white,
+    borderRadius: 26,
+    padding: 5,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: C.border,
   },
   tab: {
     flex: 1,
-    paddingVertical: 11,
+    height: 40,
+    borderRadius: 20,
+    flexDirection: "row",
     alignItems: "center",
-    borderRadius: 9,
+    justifyContent: "center",
+    gap: 6,
   },
   activeTab: {
-    backgroundColor: "#2E8B57",
+    backgroundColor: C.teal,
   },
   tabText: {
+    color: C.muted,
     fontSize: 13,
-    fontWeight: "600",
-    color: "#66756A",
+    fontWeight: "700",
   },
   activeTabText: {
-    color: "#FFFFFF",
+    color: C.white,
+  },
+
+  // ==========================================
+  // COLLECTION GRID & TILES
+  // ==========================================
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: 10,
+    rowGap: 14,
+  },
+  tile: {
+    width: "100%",
+    aspectRatio: 1,
+    borderRadius: 18,
+    borderWidth: 3,
+    borderColor: C.white,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  activeTile: {
+    borderColor: C.teal,
+  },
+  tileImage: {
+    width: "100%",
+    height: "100%",
+  },
+  tileEmoji: {
+    fontSize: 40,
+    marginBottom: 14,
+  },
+  lockedImage: {
+    opacity: 0.35,
+  },
+  lockBadge: {
+    position: "absolute",
+    top: 5,
+    right: 5,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: C.lockBadge,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statusPill: {
+    position: "absolute",
+    bottom: 5,
+    left: 8,
+    right: 8,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: C.white,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statusPillActive: {
+    backgroundColor: C.teal,
+  },
+  statusPillLocked: {
+    backgroundColor: C.disabled,
+  },
+  statusText: {
+    color: C.tealDark,
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  statusTextLight: {
+    color: C.white,
+  },
+  tileName: {
+    color: C.text,
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "center",
+    marginTop: 6,
+  },
+
+  // ==========================================
+  // SHOW MORE & EMPTY STATES
+  // ==========================================
+  showMoreButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    height: 44,
+    marginTop: 16,
+    borderRadius: 22,
+    backgroundColor: C.pale,
+  },
+  showMoreText: {
+    color: C.teal,
+    fontSize: 13,
+    fontWeight: "800",
   },
   emptyContainer: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
+    backgroundColor: C.white,
+    borderRadius: 18,
     padding: 30,
     alignItems: "center",
     minHeight: 190,
     justifyContent: "center",
   },
-  emptyIcon: {
-    fontSize: 42,
-    marginBottom: 12,
-  },
   emptyTitle: {
+    color: C.text,
     fontSize: 17,
-    fontWeight: "bold",
-    color: "#234B35",
+    fontWeight: "800",
+    marginTop: 12,
     marginBottom: 7,
   },
   emptyDescription: {
+    color: C.muted,
     fontSize: 13,
-    color: "#78877C",
     textAlign: "center",
     lineHeight: 19,
   },
-  loadingText: {
-    marginTop: 12,
-    color: "#78877C",
-  },
-  errorText: {
-    color: "#C0392B",
-    textAlign: "center",
-  },
-  cosmeticGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  cosmeticCard: {
-    width: "48%",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 14,
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "transparent",
-  },
-  cosmeticImageContainer: {
-    width: 100,
-    height: 100,
-    marginBottom: 10,
-    position: "relative",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  cosmeticImage: {
-    width: 100,
-    height: 100,
-  },
-  cosmeticImagePlaceholder: {
-    width: 100,
-    height: 100,
-    borderRadius: 14,
-    backgroundColor: "#E3F0E5",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  cosmeticName: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#234B35",
-    textAlign: "center",
-  },
-  cosmeticDescription: {
-    fontSize: 11,
-    color: "#78877C",
-    textAlign: "center",
-    marginTop: 5,
-    lineHeight: 16,
-  },
-  progressContainer: {
-    width: "100%",
-    marginTop: 10,
-  },
-  progressLabel: {
-    fontSize: 10,
-    color: "#66756A",
-    textAlign: "center",
-    lineHeight: 15,
-  },
-  progressTrack: {
-    width: "100%",
-    height: 6,
-    borderRadius: 4,
-    backgroundColor: "#DDE5DE",
-    overflow: "hidden",
-    marginTop: 6,
-  },
-  progressFill: {
-    height: "100%",
-    borderRadius: 4,
-    backgroundColor: "#34857B",
-  },
-  equipButton: {
-    backgroundColor: "#2E8B57",
-    paddingVertical: 9,
-    paddingHorizontal: 22,
-    borderRadius: 10,
-    marginTop: 12,
-  },
-  equippedButton: {
-    backgroundColor: "#8BA995",
-  },
-  equipButtonText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "bold",
-  },
-  lockedCosmeticCard: {
-    backgroundColor: "#E3E5E3",
-    opacity: 0.65,
-  },
-  selectedCosmeticCard: {
-    borderWidth: 2,
-    borderColor: "#2E8B57",
-  },
-  lockedCosmeticImage: {
-    opacity: 0.3,
-  },
-  lockOverlay: {
-    position: "absolute",
-    top: 5,
-    right: 5,
-    backgroundColor: "rgba(40, 40, 40, 0.75)",
-    borderRadius: 20,
-    padding: 7,
-  },
-  lockIcon: {
-    fontSize: 16,
-  },
-  badgeCount: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#66756A",
-    marginBottom: 12,
-  },
-  lockedEquipButton: {
-    backgroundColor: "#9CA3A0",
-  },
 
-  // Account menu styles
+  // ==========================================
+  // MODAL & BOTTOM SHEETS
+  // ==========================================
   modalOverlay: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0, 0, 0, 0.35)",
+    backgroundColor: C.overlay,
   },
   modalBackdrop: {
     ...StyleSheet.absoluteFill,
   },
-  menuContainer: {
-    backgroundColor: "#F5F8F4",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+  sheet: {
+    maxHeight: "85%",
+    backgroundColor: C.white,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
     paddingHorizontal: 22,
-    paddingTop: 12,
-    paddingBottom: 30,
+    paddingTop: 10,
   },
-  menuHandle: {
-    width: 42,
+  sheetHandle: {
+    alignSelf: "center",
+    width: 44,
     height: 5,
     borderRadius: 3,
-    backgroundColor: "#C7D0C8",
-    alignSelf: "center",
-    marginBottom: 18,
-  },
-  menuHeadingRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  menuTitle: {
-    fontSize: 19,
-    fontWeight: "bold",
-    color: "#234B35",
+    backgroundColor: C.border,
+    marginBottom: 10,
   },
   closeButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "#E8EEE8",
+    alignSelf: "flex-end",
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: C.pale,
+    alignItems: "center",
     justifyContent: "center",
+  },
+  sheetBody: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+
+  // ==========================================
+  // COSMETIC DETAIL MODAL
+  // ==========================================
+  detail: {
     alignItems: "center",
   },
-  closeButtonText: {
-    fontSize: 16,
-    color: "#66756A",
+  detailImageBox: {
+    width: 140,
+    height: 140,
+    borderRadius: 24,
+    backgroundColor: C.pale,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
+  },
+  detailEmoji: {
+    fontSize: 60,
+  },
+  detailName: {
+    color: C.text,
+    fontSize: 20,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  detailDescription: {
+    color: C.textSoft,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: "center",
+    marginTop: 6,
+    marginBottom: 14,
+  },
+
+  // ==========================================
+  // PROGRESS & ACTION BUTTONS
+  // ==========================================
+  progressLabel: {
+    color: C.textSoft,
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  progressTrack: {
+    width: "100%",
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: C.border,
+    overflow: "hidden",
+    marginTop: 8,
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: 4,
+    backgroundColor: C.teal,
+  },
+  actionButton: {
+    width: "100%",
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: C.teal,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 18,
+  },
+  actionButtonDisabled: {
+    backgroundColor: C.disabled,
+  },
+  actionButtonText: {
+    color: C.white,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+
+  // ==========================================
+  // SETTINGS MENU
+  // ==========================================
+  menuTitle: {
+    color: C.text,
+    fontSize: 19,
+    fontWeight: "900",
+    marginBottom: 8,
   },
   menuOption: {
     minHeight: 72,
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 12,
   },
-  menuOptionIcon: {
-    fontSize: 23,
+  menuIcon: {
     width: 44,
   },
   menuOptionTextContainer: {
     flex: 1,
   },
   menuOptionTitle: {
+    color: C.text,
     fontSize: 14,
-    fontWeight: "600",
-    color: "#234B35",
+    fontWeight: "700",
+  },
+  logoutTitle: {
+    color: C.red,
   },
   menuOptionDescription: {
+    color: C.muted,
     fontSize: 11,
-    color: "#78877C",
     marginTop: 4,
-  },
-  menuArrow: {
-    fontSize: 25,
-    color: "#9AA69D",
-    marginLeft: 8,
   },
   menuDivider: {
     height: 1,
-    backgroundColor: "#E1E9E1",
-  },
-  logoutTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#C0392B",
+    backgroundColor: C.border,
   },
 });

@@ -1,17 +1,19 @@
 import { supabase } from "@/lib/supabase";
+import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 type Mission = {
   id: string;
@@ -54,7 +56,8 @@ type Section = "Missions" | "Rewards";
 
 const C = {
   teal: "#34857B",
-  background: "#F5F7F8",
+  pale: "#E9F1F0",
+  bg: "#F7F6F2",
   white: "#FFFFFF",
   text: "#1C2B23",
   muted: "#8E9A94",
@@ -76,6 +79,7 @@ export default function MissionsScreen() {
     {},
   );
   const [redemptions, setRedemptions] = useState<Redemption[]>([]);
+  const [showAllRedemptions, setShowAllRedemptions] = useState(false);
   const [refundMap, setRefundMap] = useState<Record<string, number>>({});
   const [tokenBalance, setTokenBalance] = useState(0);
   const [rewardLoading, setRewardLoading] = useState(true);
@@ -296,6 +300,7 @@ export default function MissionsScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      setShowAllRedemptions(false);
       setMissionLoading(true);
       setRewardLoading(true);
 
@@ -371,20 +376,20 @@ export default function MissionsScreen() {
   const renderMissions = () => {
     if (missionLoading) {
       return (
-        <View style={styles.stateContainer}>
+        <View style={s.stateContainer}>
           <ActivityIndicator size="large" color={C.teal} />
-          <Text style={styles.stateText}>Loading missions...</Text>
+          <Text style={s.stateText}>Loading missions...</Text>
         </View>
       );
     }
 
     if (missionError) {
       return (
-        <View style={styles.stateContainer}>
-          <Text style={styles.stateTitle}>Unable to load missions</Text>
-          <Text style={styles.stateText}>{missionError}</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={loadMissions}>
-            <Text style={styles.retryText}>Try again</Text>
+        <View style={s.stateContainer}>
+          <Text style={s.stateTitle}>Unable to load missions</Text>
+          <Text style={s.stateText}>{missionError}</Text>
+          <TouchableOpacity style={s.retryButton} onPress={loadMissions}>
+            <Text style={s.retryText}>Try again</Text>
           </TouchableOpacity>
         </View>
       );
@@ -392,10 +397,10 @@ export default function MissionsScreen() {
 
     if (missions.length === 0) {
       return (
-        <View style={styles.stateContainer}>
-          <Text style={styles.emptyIcon}>🧭</Text>
-          <Text style={styles.stateTitle}>No missions available yet</Text>
-          <Text style={styles.stateText}>
+        <View style={s.stateContainer}>
+          <Text style={s.emptyIcon}>🧭</Text>
+          <Text style={s.stateTitle}>No missions available yet</Text>
+          <Text style={s.stateText}>
             New missions will appear here when they are published by the zoo.
           </Text>
         </View>
@@ -403,67 +408,75 @@ export default function MissionsScreen() {
     }
 
     return (
-      <View style={styles.list}>
-        <View style={styles.summary}>
-          <Text style={styles.summaryLabel}>YOUR PROGRESS</Text>
-          <Text style={styles.summaryValue}>
+      <View style={s.list}>
+        <View style={s.summary}>
+          <Text style={s.summaryLabel}>YOUR PROGRESS</Text>
+          <Text style={s.summaryValue}>
             {progress.filter((item) => item.is_completed).length} /{" "}
             {missions.length} completed
           </Text>
         </View>
 
-        {missions.map((mission) => {
-          const userMission = getProgress(mission.id);
-          const currentProgress = userMission?.progress ?? 0;
-          const target = Math.max(mission.target_value ?? 1, 1);
-          const completed = userMission?.is_completed ?? false;
-          const percentage = Math.min((currentProgress / target) * 100, 100);
+        {[...missions]
+          .sort((a, b) => {
+            const aCompleted = getProgress(a.id)?.is_completed ?? false;
+            const bCompleted = getProgress(b.id)?.is_completed ?? false;
 
-          return (
-            <View key={mission.id} style={styles.card}>
-              <View style={styles.cardTop}>
-                <View style={styles.missionIcon}>
-                  <Text style={styles.missionIconText}>🧭</Text>
+            return Number(aCompleted) - Number(bCompleted);
+          })
+          .map((mission) => {
+            const userMission = getProgress(mission.id);
+            const currentProgress = userMission?.progress ?? 0;
+            const target = Math.max(mission.target_value ?? 1, 1);
+            const completed = userMission?.is_completed ?? false;
+            const percentage = Math.min((currentProgress / target) * 100, 100);
+
+            return (
+              <View
+                key={mission.id}
+                style={[s.card, completed && s.completedCard]}
+              >
+                <View style={s.cardTop}>
+                  <View style={s.missionIcon}>
+                    <Ionicons name="compass" size={32} color={C.teal} />
+                  </View>
+
+                  <View style={s.cardHeading}>
+                    <Text style={s.missionTitle}>{mission.title}</Text>
+                    <Text style={s.description}>
+                      {mission.description || "Complete this mission."}
+                    </Text>
+                  </View>
+
+                  {completed && <Text style={s.completedMark}>✓</Text>}
                 </View>
 
-                <View style={styles.cardHeading}>
-                  <Text style={styles.missionTitle}>{mission.title}</Text>
-                  <Text style={styles.description}>
-                    {mission.description || "Complete this mission."}
+                <View style={s.progressHeader}>
+                  <Text style={s.progressLabel}>Progress</Text>
+                  <Text style={s.progressValue}>
+                    {completed ? "Completed" : `${currentProgress} / ${target}`}
                   </Text>
                 </View>
 
-                {completed && <Text style={styles.completedMark}>✓</Text>}
-              </View>
+                <View style={s.progressTrack}>
+                  <View style={[s.progressFill, { width: `${percentage}%` }]} />
+                </View>
 
-              <View style={styles.progressHeader}>
-                <Text style={styles.progressLabel}>Progress</Text>
-                <Text style={styles.progressValue}>
-                  {completed ? "Completed" : `${currentProgress} / ${target}`}
-                </Text>
-              </View>
+                <View style={s.rewardRow}>
+                  <Text style={s.rewardText}>
+                    ⭐ {mission.points_reward} points
+                  </Text>
+                  <Text style={s.rewardText}>
+                    🟠 {mission.token_reward} tokens
+                  </Text>
+                </View>
 
-              <View style={styles.progressTrack}>
-                <View
-                  style={[styles.progressFill, { width: `${percentage}%` }]}
-                />
+                {completed && (
+                  <Text style={s.completedText}>Mission completed!</Text>
+                )}
               </View>
-
-              <View style={styles.rewardRow}>
-                <Text style={styles.rewardText}>
-                  ⭐ {mission.points_reward} points
-                </Text>
-                <Text style={styles.rewardText}>
-                  🟠 {mission.token_reward} tokens
-                </Text>
-              </View>
-
-              {completed && (
-                <Text style={styles.completedText}>Mission completed!</Text>
-              )}
-            </View>
-          );
-        })}
+            );
+          })}
       </View>
     );
   };
@@ -471,44 +484,42 @@ export default function MissionsScreen() {
   const renderRewards = () => {
     if (rewardLoading) {
       return (
-        <View style={styles.stateContainer}>
+        <View style={s.stateContainer}>
           <ActivityIndicator size="large" color={C.teal} />
-          <Text style={styles.stateText}>Loading rewards...</Text>
+          <Text style={s.stateText}>Loading rewards...</Text>
         </View>
       );
     }
 
     if (rewardError) {
       return (
-        <View style={styles.stateContainer}>
-          <Text style={styles.stateTitle}>Unable to load rewards</Text>
-          <Text style={styles.stateText}>{rewardError}</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={loadRewards}>
-            <Text style={styles.retryText}>Try again</Text>
+        <View style={s.stateContainer}>
+          <Text style={s.stateTitle}>Unable to load rewards</Text>
+          <Text style={s.stateText}>{rewardError}</Text>
+          <TouchableOpacity style={s.retryButton} onPress={loadRewards}>
+            <Text style={s.retryText}>Try again</Text>
           </TouchableOpacity>
         </View>
       );
     }
 
     return (
-      <View style={styles.list}>
-        <View style={styles.balanceCard}>
-          <Text style={styles.balanceLabel}>YOUR TOKEN BALANCE</Text>
-          <Text style={styles.balanceValue}>🟠 {tokenBalance}</Text>
-          <Text style={styles.balanceHint}>
+      <View style={s.list}>
+        <View style={s.balanceCard}>
+          <Text style={s.balanceLabel}>YOUR TOKEN BALANCE</Text>
+          <Text style={s.balanceValue}>🟠 {tokenBalance}</Text>
+          <Text style={s.balanceHint}>
             Earn more tokens by completing missions.
           </Text>
         </View>
 
-        <Text style={styles.sectionTitle}>Available Rewards</Text>
+        <Text style={s.sectionTitle}>Available Rewards</Text>
 
         {rewards.length === 0 ? (
-          <View style={styles.stateContainer}>
-            <Text style={styles.emptyIcon}>🎁</Text>
-            <Text style={styles.stateTitle}>No rewards available</Text>
-            <Text style={styles.stateText}>
-              Check back later for new rewards.
-            </Text>
+          <View style={s.stateContainer}>
+            <Text style={s.emptyIcon}>🎁</Text>
+            <Text style={s.stateTitle}>No rewards available</Text>
+            <Text style={s.stateText}>Check back later for new rewards.</Text>
           </View>
         ) : (
           rewards.map((reward) => {
@@ -520,26 +531,26 @@ export default function MissionsScreen() {
             const isRedeeming = redeemingId === reward.id;
 
             return (
-              <View key={reward.id} style={styles.card}>
-                <View style={styles.cardTop}>
-                  <View style={styles.rewardIcon}>
-                    <Text style={styles.missionIconText}>🎁</Text>
+              <View key={reward.id} style={s.card}>
+                <View style={s.cardTop}>
+                  <View style={s.rewardIcon}>
+                    <Ionicons name="gift" size={32} color={C.orange} />
                   </View>
 
-                  <View style={styles.cardHeading}>
-                    <Text style={styles.missionTitle}>{reward.name}</Text>
-                    <Text style={styles.description}>
+                  <View style={s.cardHeading}>
+                    <Text style={s.missionTitle}>{reward.name}</Text>
+                    <Text style={s.description}>
                       {reward.description || "NatLens reward."}
                     </Text>
                   </View>
                 </View>
 
-                <View style={styles.rewardDetails}>
-                  <Text style={styles.rewardCost}>
+                <View style={s.rewardDetails}>
+                  <Text style={s.rewardCost}>
                     🟠 {reward.token_cost} tokens
                   </Text>
 
-                  <Text style={styles.stockText}>
+                  <Text style={s.stockText}>
                     {reward.stock_quantity === null
                       ? "Available"
                       : `${reward.stock_quantity} remaining`}
@@ -548,9 +559,9 @@ export default function MissionsScreen() {
 
                 <TouchableOpacity
                   style={[
-                    styles.redeemButton,
+                    s.redeemButton,
                     (outOfStock || insufficientTokens || isRedeeming) &&
-                      styles.disabledButton,
+                      s.disabledButton,
                   ]}
                   disabled={outOfStock || insufficientTokens || isRedeeming}
                   onPress={() => confirmRedeem(reward)}
@@ -558,7 +569,7 @@ export default function MissionsScreen() {
                   {isRedeeming ? (
                     <ActivityIndicator color={C.white} />
                   ) : (
-                    <Text style={styles.redeemButtonText}>
+                    <Text style={s.redeemButtonText}>
                       {outOfStock
                         ? "Out of stock"
                         : insufficientTokens
@@ -572,52 +583,69 @@ export default function MissionsScreen() {
           })
         )}
 
-        <Text style={styles.sectionTitle}>Redemption History</Text>
+        <Text style={s.sectionTitle}>Redemption History</Text>
 
         {redemptions.length === 0 ? (
-          <View style={styles.historyEmpty}>
-            <Text style={styles.stateText}>
+          <View style={s.historyEmpty}>
+            <Text style={s.stateText}>
               You haven't redeemed any rewards yet.
             </Text>
           </View>
         ) : (
-          redemptions.map((redemption) => (
-            <View key={redemption.id} style={styles.historyCard}>
-              <View style={styles.historyDetails}>
-                <Text style={styles.historyTitle}>
-                  {rewardNameMap[redemption.reward_id] ??
-                    "Previously redeemed reward"}
-                </Text>
-                <Text style={styles.historyDate}>
-                  {new Date(redemption.redeemed_at).toLocaleDateString()}
-                </Text>
-              </View>
-
-              <View style={styles.historyRight}>
-                <Text style={styles.historyCost}>
-                  -{redemption.tokens_spent} tokens
-                </Text>
-
-                <Text style={styles.historyStatus}>{redemption.status}</Text>
-
-                {refundMap[redemption.id] !== undefined && (
-                  <Text style={styles.refundText}>
-                    +{refundMap[redemption.id]} refunded
+          redemptions
+            .slice(0, showAllRedemptions ? undefined : 1)
+            .map((redemption) => (
+              <View key={redemption.id} style={s.historyCard}>
+                <View style={s.historyDetails}>
+                  <Text style={s.historyTitle}>
+                    {rewardNameMap[redemption.reward_id] ??
+                      "Previously redeemed reward"}
                   </Text>
-                )}
+                  <Text style={s.historyDate}>
+                    {new Date(redemption.redeemed_at).toLocaleDateString()}
+                  </Text>
+                </View>
+
+                <View style={s.historyRight}>
+                  <Text style={s.historyCost}>
+                    -{redemption.tokens_spent} tokens
+                  </Text>
+
+                  <Text style={s.historyStatus}>{redemption.status}</Text>
+
+                  {refundMap[redemption.id] !== undefined && (
+                    <Text style={s.refundText}>
+                      +{refundMap[redemption.id]} refunded
+                    </Text>
+                  )}
+                </View>
               </View>
-            </View>
-          ))
+            ))
+        )}
+        {redemptions.length > 1 && (
+          <TouchableOpacity
+            style={s.seeAllButton}
+            onPress={() => setShowAllRedemptions((prev) => !prev)}
+          >
+            <Text style={s.seeAllText}>
+              {showAllRedemptions ? "Show less" : "See all redemptions"}
+            </Text>
+          </TouchableOpacity>
         )}
       </View>
     );
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
+      <StatusBar style="light" />
       <ScrollView
-        style={styles.page}
-        contentContainerStyle={styles.content}
+        style={s.page}
+        contentContainerStyle={s.scrollContent}
+        showsVerticalScrollIndicator={false}
+        alwaysBounceVertical
+        bounces
+        overScrollMode="always"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -626,29 +654,32 @@ export default function MissionsScreen() {
           />
         }
       >
-        <View style={styles.header}>
-          <View style={styles.headerText}>
-            <Text style={styles.eyebrow}>YOUR NATLENS JOURNEY</Text>
-            <Text style={styles.title}>Tasks</Text>
-            <Text style={styles.subtitle}>
+        <View style={s.header}>
+          <Ionicons name="leaf" size={170} style={s.leafLarge} />
+          <Ionicons name="leaf" size={90} style={s.leafSmall} />
+          <View style={s.headerText}>
+            <Text style={s.eyebrow}>YOUR NATLENS JOURNEY</Text>
+            <Text style={s.title}>Tasks</Text>
+            <Text style={s.subtitle}>
               Complete missions, earn tokens, and redeem rewards.
             </Text>
           </View>
+          <View style={s.headerIcon}>
+            <Ionicons name="checkbox" size={27} color={C.teal} />
+          </View>
         </View>
 
-        <View style={styles.tabs}>
+        <View style={s.tabs}>
           {(["Missions", "Rewards"] as Section[]).map((item) => (
             <TouchableOpacity
               key={item}
-              style={[styles.tab, section === item && styles.activeTab]}
-              onPress={() => setSection(item)}
+              style={[s.tab, section === item && s.activeTab]}
+              onPress={() => {
+                setShowAllRedemptions(false);
+                setSection(item);
+              }}
             >
-              <Text
-                style={[
-                  styles.tabText,
-                  section === item && styles.activeTabText,
-                ]}
-              >
+              <Text style={[s.tabText, section === item && s.activeTabText]}>
                 {item}
               </Text>
             </TouchableOpacity>
@@ -661,24 +692,39 @@ export default function MissionsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ========================================
+  // SCREEN LAYOUT
+  // ========================================
   safe: {
     flex: 1,
-    backgroundColor: C.background,
+    backgroundColor: C.teal,
   },
   page: {
     flex: 1,
+    backgroundColor: C.bg,
   },
-  content: {
-    paddingBottom: 30,
+  scrollContent: {
+    paddingBottom: 10,
   },
+  list: {
+    padding: 22,
+    gap: 15,
+  },
+
+  // ========================================
+  // HEADER
+  // ========================================
   header: {
     backgroundColor: C.teal,
+    paddingTop: 20,
     paddingHorizontal: 22,
-    paddingTop: 18,
-    paddingBottom: 30,
+    paddingBottom: 22,
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
+    overflow: "hidden",
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     gap: 14,
   },
   headerText: {
@@ -700,8 +746,34 @@ const styles = StyleSheet.create({
     color: C.white,
     fontSize: 13,
     lineHeight: 19,
-    marginTop: 5,
+    marginTop: 6,
   },
+  leafLarge: {
+    position: "absolute",
+    right: -30,
+    bottom: -67,
+    color: "rgba(0,50,40,0.22)",
+  },
+  leafSmall: {
+    position: "absolute",
+    right: 70,
+    top: -15,
+    color: "rgba(255,255,255,0.08)",
+    transform: [{ rotate: "-35deg" }],
+  },
+  headerIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: C.white,
+    marginBottom: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  // ========================================
+  // SECTION TABS
+  // ========================================
   tabs: {
     flexDirection: "row",
     backgroundColor: C.white,
@@ -730,10 +802,10 @@ const styles = StyleSheet.create({
   activeTabText: {
     color: C.white,
   },
-  list: {
-    padding: 22,
-    gap: 15,
-  },
+
+  // ========================================
+  // LOADING, ERROR & EMPTY STATES
+  // ========================================
   stateContainer: {
     padding: 35,
     margin: 22,
@@ -768,6 +840,10 @@ const styles = StyleSheet.create({
     color: C.white,
     fontWeight: "700",
   },
+
+  // ========================================
+  // MISSION SUMMARY
+  // ========================================
   summary: {
     backgroundColor: C.white,
     borderRadius: 15,
@@ -786,6 +862,10 @@ const styles = StyleSheet.create({
     fontWeight: "900",
     marginTop: 5,
   },
+
+  // ========================================
+  // MISSION & REWARD CARDS
+  // ========================================
   card: {
     backgroundColor: C.white,
     borderRadius: 17,
@@ -793,29 +873,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.border,
   },
+  completedCard: {
+    backgroundColor: "#F0F2F1",
+    borderColor: "#DDE3E0",
+    opacity: 0.65,
+  },
   cardTop: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 12,
-  },
-  missionIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 13,
-    backgroundColor: "#E9F1F0",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  rewardIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 13,
-    backgroundColor: "#FFF1E9",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  missionIconText: {
-    fontSize: 23,
   },
   cardHeading: {
     flex: 1,
@@ -831,11 +897,36 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     marginTop: 4,
   },
+
+  // ========================================
+  // MISSION ICONS & COMPLETION
+  // ========================================
+  missionIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 13,
+    backgroundColor: "#E9F1F0",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  missionIconText: {
+    fontSize: 23,
+  },
   completedMark: {
     color: C.green,
     fontSize: 21,
     fontWeight: "900",
   },
+  completedText: {
+    color: C.green,
+    fontSize: 12,
+    fontWeight: "800",
+    marginTop: 12,
+  },
+
+  // ========================================
+  // MISSION PROGRESS
+  // ========================================
   progressHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -860,7 +951,7 @@ const styles = StyleSheet.create({
   },
   progressFill: {
     height: "100%",
-    backgroundColor: C.green,
+    backgroundColor: C.teal,
     borderRadius: 5,
   },
   rewardRow: {
@@ -873,12 +964,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
   },
-  completedText: {
-    color: C.green,
-    fontSize: 12,
-    fontWeight: "800",
-    marginTop: 12,
-  },
+
+  // ========================================
+  // REWARDS BALANCE
+  // ========================================
   balanceCard: {
     backgroundColor: C.teal,
     borderRadius: 17,
@@ -906,6 +995,18 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "900",
     marginTop: 5,
+  },
+
+  // ========================================
+  // REWARD DETAILS & REDEMPTION
+  // ========================================
+  rewardIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 13,
+    backgroundColor: "#FFF1E9",
+    alignItems: "center",
+    justifyContent: "center",
   },
   rewardDetails: {
     flexDirection: "row",
@@ -937,12 +1038,32 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
   },
+
+  // ========================================
+  // REDEMPTION HISTORY
+  // ========================================
   historyEmpty: {
     backgroundColor: C.white,
     borderRadius: 13,
     padding: 20,
     borderWidth: 1,
     borderColor: C.border,
+  },
+  seeAllButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    height: 44,
+    marginTop: 16,
+    borderRadius: 22,
+    backgroundColor: C.pale,
+    paddingVertical: 12,
+  },
+  seeAllText: {
+    color: C.teal,
+    fontSize: 13,
+    fontWeight: "800",
   },
   historyCard: {
     backgroundColor: C.white,

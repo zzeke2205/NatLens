@@ -1,6 +1,7 @@
 import walkingPaths from "@/data/lokKawiWalkingPaths.json";
 import { supabase } from "@/lib/supabase";
 import { buildWalkingGraph, findShortestWalkingRoute } from "@/walkingRoutes";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import {
   Camera,
   GeoJSONSource,
@@ -12,28 +13,46 @@ import {
   useCurrentPosition,
   type CameraRef,
 } from "@maplibre/maplibre-react-native";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { setStatusBarStyle } from "expo-status-bar";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
+  Keyboard,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import type { Coordinate } from "@/walkingRoutes";
 
 const C = {
   teal: "#34857B",
-  background: "#F5F7F8",
+  pale: "#E9F1F0",
+  orange: "#FF6A48",
+  background: "#F7F6F2",
   white: "#FFFFFF",
   text: "#1C2B23",
-  muted: "#8E9A94",
+  muted: "#718078",
+  border: "#E5EAE8",
 };
 
 const LOK_KAWI_COORDINATES: [number, number] = [116.06925, 5.84942];
+const ZOO_ZOOM = 15.5;
 
 const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+
+type MapSpecies = {
+  id: string;
+  common_name: string;
+  is_published: boolean;
+  cover_image_url: string | null;
+};
 
 type MapLocation = {
   id: string;
@@ -43,13 +62,41 @@ type MapLocation = {
   latitude: number | string;
   longitude: number | string;
   species_locations: {
-    species: {
-      id: string;
-      common_name: string;
-      is_published: boolean;
-    } | null;
+    species: MapSpecies | null;
   }[];
 };
+
+function getPublishedSpecies(location: MapLocation): MapSpecies[] {
+  return (location.species_locations ?? []).flatMap((item) =>
+    item.species?.is_published ? [item.species] : [],
+  );
+}
+
+function getAnimalName(location: MapLocation) {
+  if (location.location_type !== "animal_exhibit") {
+    return location.name;
+  }
+
+  return (
+    getPublishedSpecies(location)
+      .map((species) => species.common_name)
+      .join(", ") || location.name
+  );
+}
+
+function getMarkerIcon(
+  location: MapLocation,
+): keyof typeof MaterialCommunityIcons.glyphMap {
+  if (location.location_type === "animal_exhibit") return "paw";
+
+  const name = location.name.toLowerCase();
+
+  if (name.includes("toilet")) return "toilet";
+  if (name.includes("parking")) return "parking";
+  if (name.includes("shelter")) return "home-roof";
+
+  return "map-marker";
+}
 
 export default function MapScreen() {
   const [locations, setLocations] = useState<MapLocation[]>([]);
@@ -71,6 +118,9 @@ export default function MapScreen() {
 
   const [routeMessage, setRouteMessage] = useState("");
   const [isNavigating, setIsNavigating] = useState(false);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [discoveredIds, setDiscoveredIds] = useState<string[]>([]);
 
   const cameraRef = useRef<CameraRef | null>(null);
 
@@ -103,6 +153,49 @@ export default function MapScreen() {
     return buildWalkingGraph(normalizedWalkingPaths);
   }, []);
 
+  // Dark status bar icons, and reload discoveries each time the tab opens.
+  useFocusEffect(
+    useCallback(() => {
+      let isMounted = true;
+
+      setStatusBarStyle("dark");
+
+      async function loadDiscoveries() {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        // Clear previous discovery data if nobody is signed in.
+        if (!session) {
+          if (isMounted) {
+            setDiscoveredIds([]);
+          }
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from("user_species_collection")
+          .select("species_id")
+          .eq("user_id", session.user.id);
+
+        if (error) {
+          console.error("Failed to fetch discoveries:", error);
+          return;
+        }
+
+        if (isMounted) {
+          setDiscoveredIds((data ?? []).map((item) => item.species_id));
+        }
+      }
+
+      loadDiscoveries();
+
+      return () => {
+        isMounted = false;
+      };
+    }, []),
+  );
+
   useEffect(() => {
     let isMounted = true;
 
@@ -122,10 +215,11 @@ export default function MapScreen() {
           longitude,
           species_locations (
             species (
-  id,
-  common_name,
-  is_published
-)
+              id,
+              common_name,
+              is_published,
+              cover_image_url
+            )
           )
         `,
         )
@@ -204,17 +298,38 @@ export default function MapScreen() {
     }
   }, [currentPosition, locationStatus]);
 
-  const getAnimalName = (location: MapLocation) => {
-    if (location.location_type !== "animal_exhibit") {
-      return location.name;
-    }
+  const searchResults = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
 
-    return (
-      location.species_locations
-        ?.map((item) => item.species?.common_name)
-        .filter(Boolean)
-        .join(", ") || location.name
-    );
+    if (!query) return [];
+
+    return locations
+      .filter((location) =>
+        getPublishedSpecies(location).some((species) =>
+          species.common_name.toLowerCase().includes(query),
+        ),
+      )
+      .slice(0, 5);
+  }, [locations, searchQuery]);
+
+  const handleSearchSelect = (location: MapLocation) => {
+    Keyboard.dismiss();
+    setSearchQuery("");
+    setSelectedLocation(location);
+
+    cameraRef.current?.easeTo({
+      center: [Number(location.longitude), Number(location.latitude)],
+      zoom: 17,
+      duration: 800,
+    });
+  };
+
+  const recenterZoo = () => {
+    cameraRef.current?.easeTo({
+      center: LOK_KAWI_COORDINATES,
+      zoom: ZOO_ZOOM,
+      duration: 800,
+    });
   };
 
   const recenterMap = () => {
@@ -302,168 +417,303 @@ export default function MapScreen() {
     hasLocationPermission,
   ]);
 
+  const selectedSpecies = selectedLocation
+    ? getPublishedSpecies(selectedLocation)
+    : [];
+
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Zoo Map</Text>
-        <Text style={styles.subtitle}>Explore Lok Kawi Wildlife Park</Text>
-      </View>
+      <MapLibreMap
+        style={styles.map}
+        mapStyle={MAP_STYLE}
+        onDidFailLoadingMap={() => {
+          console.error("Map failed to load");
+        }}
+        onDidFinishLoadingMap={() => {
+          console.log("Map style loaded successfully");
+        }}
+      >
+        <Camera
+          ref={cameraRef}
+          initialViewState={{
+            center: LOK_KAWI_COORDINATES,
+            zoom: ZOO_ZOOM,
+          }}
+        />
 
-      <View style={styles.mapContainer}>
-        <MapLibreMap
-          style={styles.map}
-          mapStyle={MAP_STYLE}
-          onDidFailLoadingMap={() => {
-            console.error("Map failed to load");
-          }}
-          onDidFinishLoadingMap={() => {
-            console.log("Map style loaded successfully");
-          }}
-        >
-          <Camera
-            ref={cameraRef}
-            initialViewState={{
-              center: LOK_KAWI_COORDINATES,
-              zoom: 15.5,
+        {walkingRoute && (
+          <GeoJSONSource
+            id="walking-route-source"
+            data={{
+              type: "Feature",
+              properties: {},
+              geometry: {
+                type: "LineString",
+                coordinates: walkingRoute.coordinates,
+              },
             }}
-          />
+          >
+            <Layer
+              id="walking-route-line"
+              type="line"
+              style={{
+                lineColor: C.teal,
+                lineWidth: 5,
+                lineOpacity: 0.9,
+                lineCap: "round",
+                lineJoin: "round",
+              }}
+            />
+          </GeoJSONSource>
+        )}
 
-          {walkingRoute && (
-            <GeoJSONSource
-              id="walking-route-source"
-              data={{
-                type: "Feature",
-                properties: {},
-                geometry: {
-                  type: "LineString",
-                  coordinates: walkingRoute.coordinates,
-                },
+        {hasLocationPermission && <UserLocation animated accuracy />}
+
+        {locations.map((location) => {
+          const isAnimal = location.location_type === "animal_exhibit";
+          const isSelected = selectedLocation?.id === location.id;
+
+          return (
+            <Marker
+              key={location.id}
+              id={location.id}
+              lngLat={[Number(location.longitude), Number(location.latitude)]}
+              onPress={() => {
+                // Only update the information card.
+                // Keep the active navigation destination unchanged.
+                Keyboard.dismiss();
+                setSearchQuery("");
+                setSelectedLocation(location);
               }}
             >
-              <Layer
-                id="walking-route-line"
-                type="line"
-                style={{
-                  lineColor: C.teal,
-                  lineWidth: 5,
-                  lineOpacity: 0.9,
-                  lineCap: "round",
-                  lineJoin: "round",
-                }}
+              <View
+                style={[
+                  styles.marker,
+                  !isAnimal && styles.facilityMarker,
+                  isSelected && styles.selectedMarker,
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={getMarkerIcon(location)}
+                  size={20}
+                  color={C.white}
+                />
+              </View>
+            </Marker>
+          );
+        })}
+      </MapLibreMap>
+
+      {/* Everything floating above the map */}
+      <SafeAreaView
+        style={styles.overlay}
+        edges={["top", "left", "right"]}
+        pointerEvents="box-none"
+      >
+        <View style={styles.topArea} pointerEvents="box-none">
+          <View style={styles.header}>
+            <Image
+              source={require("../../assets/branding/lokkawi-logo.jpeg")}
+              style={styles.logo}
+              resizeMode="contain"
+            />
+            <View style={styles.searchBar}>
+              <Ionicons name="search" size={18} color={C.muted} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Find an animal..."
+                placeholderTextColor={C.muted}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                autoCorrect={false}
+                returnKeyType="search"
               />
-            </GeoJSONSource>
+              {!!searchQuery && (
+                <Pressable
+                  onPress={() => setSearchQuery("")}
+                  hitSlop={12}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons name="close-circle" size={18} color={C.muted} />
+                </Pressable>
+              )}
+            </View>
+          </View>
+
+          {!!searchQuery.trim() && (
+            <View style={styles.results}>
+              {searchResults.length === 0 ? (
+                <Text style={styles.noResult}>
+                  {loading ? "Loading..." : "No animal found on the map."}
+                </Text>
+              ) : (
+                searchResults.map((location) => (
+                  <Pressable
+                    key={location.id}
+                    style={styles.resultRow}
+                    onPress={() => handleSearchSelect(location)}
+                  >
+                    <Ionicons name="paw" size={16} color={C.teal} />
+                    <Text style={styles.resultText} numberOfLines={1}>
+                      {getAnimalName(location)}
+                    </Text>
+                  </Pressable>
+                ))
+              )}
+            </View>
           )}
 
-          {hasLocationPermission && <UserLocation animated accuracy />}
+          {loading ? (
+            <View style={styles.statusCard}>
+              <ActivityIndicator size="small" color={C.teal} />
+              <Text style={styles.statusText}>Loading zoo locations...</Text>
+            </View>
+          ) : errorMessage ? (
+            <View style={styles.statusCard}>
+              <Text style={styles.errorText}>{errorMessage}</Text>
+            </View>
+          ) : locationStatus ? (
+            <View style={styles.statusCard}>
+              <Text style={styles.statusText}>{locationStatus}</Text>
+            </View>
+          ) : null}
+        </View>
 
-          {locations.map((location) => {
-            const isAnimal = location.location_type === "animal_exhibit";
+        <View style={styles.bottomArea} pointerEvents="box-none">
+          <Pressable
+            style={styles.roundButton}
+            onPress={recenterZoo}
+            accessibilityRole="button"
+            accessibilityLabel="Recenter on Lok Kawi Wildlife Park"
+          >
+            <MaterialCommunityIcons name="pine-tree" size={24} color={C.teal} />
+          </Pressable>
 
-            const facilityIcon = location.name.toLowerCase().includes("toilet")
-              ? "🚻"
-              : location.name.toLowerCase().includes("parking")
-                ? "🅿️"
-                : location.name.toLowerCase().includes("shelter")
-                  ? "🛖"
-                  : "📍";
+          <Pressable
+            style={styles.roundButton}
+            onPress={recenterMap}
+            accessibilityRole="button"
+            accessibilityLabel="Go to my location"
+          >
+            <Ionicons name="locate" size={24} color={C.teal} />
+          </Pressable>
 
-            return (
-              <Marker
-                key={location.id}
-                id={location.id}
-                lngLat={[Number(location.longitude), Number(location.latitude)]}
-                onPress={() => {
-                  // Only update the information card.
-                  // Keep the active navigation destination unchanged.
-                  setSelectedLocation(location);
-                }}
-              >
-                <View
-                  style={[styles.marker, !isAnimal && styles.facilityMarker]}
-                >
-                  <Text style={styles.markerIcon}>
-                    {isAnimal ? "🐾" : facilityIcon}
+          {selectedLocation && (
+            <View style={styles.infoCard}>
+              <View style={styles.infoHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.infoLabel}>
+                    {selectedLocation.location_type === "animal_exhibit"
+                      ? "ANIMAL EXHIBIT"
+                      : "ZOO FACILITY"}
+                  </Text>
+                  <Text style={styles.infoTitle}>
+                    {getAnimalName(selectedLocation)}
                   </Text>
                 </View>
-              </Marker>
-            );
-          })}
-        </MapLibreMap>
 
-        <Pressable style={styles.gpsButton} onPress={recenterMap}>
-          <Text style={styles.gpsButtonText}>◎</Text>
-        </Pressable>
+                <Pressable
+                  style={styles.closeButton}
+                  onPress={() => setSelectedLocation(null)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close"
+                >
+                  <Ionicons name="close" size={18} color={C.muted} />
+                </Pressable>
+              </View>
 
-        {!!locationStatus && (
-          <View style={styles.gpsStatusCard}>
-            <Text style={styles.statusText}>{locationStatus}</Text>
-          </View>
-        )}
-
-        {loading && (
-          <View style={styles.statusCard}>
-            <ActivityIndicator size="small" color={C.teal} />
-            <Text style={styles.statusText}>Loading zoo locations...</Text>
-          </View>
-        )}
-
-        {!!errorMessage && (
-          <View style={styles.statusCard}>
-            <Text style={styles.errorText}>{errorMessage}</Text>
-          </View>
-        )}
-
-        {selectedLocation && (
-          <View style={styles.infoCard}>
-            <Pressable
-              style={styles.closeButton}
-              onPress={() => setSelectedLocation(null)}
-            >
-              <Text style={styles.closeText}>✕</Text>
-            </Pressable>
-
-            <Text style={styles.infoLabel}>
-              {selectedLocation.location_type === "animal_exhibit"
-                ? "ANIMAL EXHIBIT"
-                : "ZOO FACILITY"}
-            </Text>
-
-            <Text style={styles.infoTitle}>
-              {getAnimalName(selectedLocation)}
-            </Text>
-
-            <Text style={styles.infoDescription}>
-              {selectedLocation.description || selectedLocation.name}
-            </Text>
-
-            <Pressable
-              style={styles.directionsButton}
-              onPress={handleGetDirections}
-            >
-              <Text style={styles.directionsButtonText}>
-                Get Walking Directions
+              <Text style={styles.infoDescription} numberOfLines={3}>
+                {selectedLocation.description || selectedLocation.name}
               </Text>
-            </Pressable>
 
-            {!!routeMessage && (
-              <Text style={styles.routeMessage}>
-                {isNavigating && navigationDestination
-                  ? `Navigating to ${getAnimalName(navigationDestination)}\n${routeMessage}`
-                  : routeMessage}
-              </Text>
-            )}
-          </View>
-        )}
-      </View>
+              {selectedSpecies.length > 0 && (
+                <ScrollView style={styles.speciesList} nestedScrollEnabled>
+                  {selectedSpecies.map((species) => {
+                    const discovered = discoveredIds.includes(species.id);
 
-      <View style={styles.footer}>
-        <Text style={styles.footerTitle}>Explore the zoo</Text>
+                    return (
+                      <View key={species.id} style={styles.speciesRow}>
+                        <View style={styles.speciesImageBox}>
+                          {species.cover_image_url ? (
+                            <Image
+                              source={{ uri: species.cover_image_url }}
+                              style={[
+                                styles.speciesImage,
+                                !discovered && styles.lockedImage,
+                              ]}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <Ionicons name="paw" size={24} color={C.teal} />
+                          )}
+                        </View>
 
-        <Text style={styles.footerText}>
-          Tap an animal marker to view its exhibit information. Locations are
-          approximate prototype data.
-        </Text>
-      </View>
+                        <Text style={styles.speciesName} numberOfLines={2}>
+                          {species.common_name}
+                        </Text>
+
+                        <Pressable
+                          style={[
+                            styles.infoButton,
+                            !discovered && styles.disabledButton,
+                          ]}
+                          disabled={!discovered}
+                          onPress={() =>
+                            router.push({
+                              pathname: "/animal/[id]",
+                              params: { id: species.id },
+                            })
+                          }
+                          accessibilityRole="button"
+                          accessibilityState={{ disabled: !discovered }}
+                        >
+                          {!discovered && (
+                            <Ionicons
+                              name="lock-closed"
+                              size={12}
+                              color={C.muted}
+                            />
+                          )}
+                          <Text
+                            style={[
+                              styles.infoButtonText,
+                              !discovered && styles.disabledText,
+                            ]}
+                          >
+                            {discovered ? "View info" : "Scan to unlock"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </ScrollView>
+              )}
+
+              <Pressable
+                style={styles.directionsButton}
+                onPress={handleGetDirections}
+              >
+                <Ionicons name="walk" size={17} color={C.white} />
+                <Text style={styles.directionsButtonText}>
+                  Get Walking Directions
+                </Text>
+              </Pressable>
+
+              {!!routeMessage && (
+                <Text style={styles.routeMessage}>
+                  {isNavigating && navigationDestination
+                    ? `Navigating to ${getAnimalName(navigationDestination)}\n${routeMessage}`
+                    : routeMessage}
+                </Text>
+              )}
+
+              <Text style={styles.approximate}>Location is approximate.</Text>
+            </View>
+          )}
+        </View>
+      </SafeAreaView>
     </View>
   );
 }
@@ -471,63 +721,85 @@ export default function MapScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: C.background,
-  },
-  header: {
-    paddingHorizontal: 20,
-    paddingTop: 15,
-    paddingBottom: 14,
-  },
-  title: {
-    fontSize: 25,
-    fontWeight: "900",
-    color: C.text,
-  },
-  subtitle: {
-    fontSize: 13,
-    color: C.muted,
-    marginTop: 4,
-  },
-  mapContainer: {
-    flex: 1,
-    width: "100%",
-    overflow: "hidden",
-    backgroundColor: "#E9F1F0",
+    backgroundColor: C.pale,
   },
   map: {
     flex: 1,
   },
-  marker: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: C.teal,
-    borderWidth: 3,
-    borderColor: C.white,
+  overlay: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: "space-between",
+  },
+  topArea: {
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    gap: 8,
+  },
+  header: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    elevation: 5,
+    gap: 10,
+    padding: 10,
+    borderRadius: 22,
+    backgroundColor: C.teal,
+    elevation: 6,
   },
-  markerIcon: {
-    fontSize: 20,
+  logo: {
+    width: 90,
+    height: 50,
   },
-  facilityMarker: {
-    backgroundColor: "#D98B42",
+  searchBar: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: C.white,
+  },
+  searchInput: {
+    flex: 1,
+    color: C.text,
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+  results: {
+    backgroundColor: C.white,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    elevation: 6,
+  },
+  resultRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 46,
+  },
+  resultText: {
+    flex: 1,
+    color: C.text,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  noResult: {
+    color: C.muted,
+    fontSize: 13,
+    paddingVertical: 14,
   },
   statusCard: {
-    position: "absolute",
-    top: 15,
     alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     backgroundColor: C.white,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 12,
     elevation: 4,
   },
   statusText: {
+    flexShrink: 1,
     fontSize: 12,
     color: C.text,
   },
@@ -535,21 +807,51 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#C0392B",
   },
-  infoCard: {
-    position: "absolute",
-    bottom: 16,
-    left: 16,
-    right: 16,
+  bottomArea: {
+    paddingHorizontal: 14,
+    paddingBottom: 12,
+    gap: 10,
+  },
+  roundButton: {
+    alignSelf: "flex-end",
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: C.white,
-    borderRadius: 16,
-    padding: 18,
-    paddingRight: 45,
+    alignItems: "center",
+    justifyContent: "center",
     elevation: 6,
   },
+  marker: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: C.teal,
+    borderWidth: 3,
+    borderColor: C.white,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 5,
+  },
+  facilityMarker: {
+    backgroundColor: "#D98B42",
+  },
+  selectedMarker: {
+    backgroundColor: C.orange,
+  },
+  infoCard: {
+    backgroundColor: C.white,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: C.border,
+    padding: 16,
+    elevation: 6,
+  },
+  infoHeader: {
+    flexDirection: "row",
+    gap: 10,
+  },
   closeButton: {
-    position: "absolute",
-    top: 12,
-    right: 12,
     width: 30,
     height: 30,
     borderRadius: 15,
@@ -557,16 +859,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  closeText: {
-    color: C.muted,
-    fontSize: 15,
-    fontWeight: "700",
-  },
   infoLabel: {
     color: C.teal,
     fontSize: 10,
     fontWeight: "800",
-    marginBottom: 6,
+    marginBottom: 4,
   },
   infoTitle: {
     color: C.text,
@@ -577,59 +874,70 @@ const styles = StyleSheet.create({
     color: C.muted,
     fontSize: 12,
     lineHeight: 18,
-    marginTop: 6,
+    marginTop: 4,
   },
-  footer: {
-    backgroundColor: C.white,
-    paddingHorizontal: 20,
-    paddingVertical: 15,
+  speciesList: {
+    maxHeight: 150,
+    flexGrow: 0,
+    marginTop: 10,
   },
-  footerTitle: {
-    color: C.text,
-    fontSize: 14,
-    fontWeight: "800",
-    marginBottom: 4,
+  speciesRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 4,
   },
-  footerText: {
-    color: C.muted,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  gpsButton: {
-    position: "absolute",
-    right: 16,
-    bottom: 20,
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: C.white,
+  speciesImageBox: {
+    width: 62,
+    height: 62,
+    borderRadius: 14,
+    overflow: "hidden",
+    backgroundColor: C.pale,
     alignItems: "center",
     justifyContent: "center",
-    elevation: 6,
-    borderWidth: 1,
-    borderColor: "#E2E8E5",
   },
-  gpsButtonText: {
-    fontSize: 28,
+  speciesImage: {
+    width: "100%",
+    height: "100%",
+  },
+  lockedImage: {
+    opacity: 0.45,
+  },
+  speciesName: {
+    flex: 1,
+    color: C.text,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  infoButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    minHeight: 40,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: C.pale,
+  },
+  infoButtonText: {
     color: C.teal,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "800",
   },
-  gpsStatusCard: {
-    position: "absolute",
-    top: 15,
-    alignSelf: "center",
-    backgroundColor: C.white,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
-    elevation: 4,
+  disabledButton: {
+    backgroundColor: "#EDEFEE",
+  },
+  disabledText: {
+    color: C.muted,
   },
   directionsButton: {
-    backgroundColor: C.teal,
-    paddingVertical: 11,
-    borderRadius: 10,
+    flexDirection: "row",
+    justifyContent: "center",
     alignItems: "center",
-    marginTop: 14,
+    gap: 6,
+    backgroundColor: C.teal,
+    paddingVertical: 12,
+    borderRadius: 12,
+    marginTop: 12,
   },
   directionsButtonText: {
     color: C.white,
@@ -639,6 +947,12 @@ const styles = StyleSheet.create({
   routeMessage: {
     color: C.muted,
     fontSize: 12,
+    marginTop: 8,
+    textAlign: "center",
+  },
+  approximate: {
+    color: C.muted,
+    fontSize: 10,
     marginTop: 8,
     textAlign: "center",
   },

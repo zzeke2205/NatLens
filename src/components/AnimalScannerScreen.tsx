@@ -1,4 +1,6 @@
 import { discoverSpeciesFromQR } from "@/lib/speciesDiscovery";
+import { Ionicons } from "@expo/vector-icons";
+import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
 import {
   Alert,
@@ -9,12 +11,23 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import AnimalScanner from "./AnimalScanner";
 
 type AnimalScannerScreenProps = {
   onBack: () => void;
   onOpenZooDex: () => void;
+};
+
+const C = {
+  bg: "#F7FAF8",
+  white: "#FFFFFF",
+  text: "#1C2B23",
+  muted: "#8E9A94",
+  border: "#E5EAE8",
+  teal: "#34857B",
+  pale: "#E9F1F0",
 };
 
 export default function AnimalScannerScreen({
@@ -60,271 +73,371 @@ export default function AnimalScannerScreen({
   };
 
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.container}>
-      <TouchableOpacity onPress={onBack} style={styles.back}>
-        <Text style={styles.backText}>‹ Back</Text>
-      </TouchableOpacity>
-
-      <View style={styles.heading}>
-        <Text style={styles.title}>Scan an Animal</Text>
-        <Text style={styles.subtitle}>
-          Choose how you want to discover wildlife.
-        </Text>
-      </View>
-
-      {discoveredSpecies ? (
-        <View style={styles.discoveryCard}>
-          <Text style={styles.discoveryIcon}>
-            {isAlreadyDiscovered ? "📖" : "🎉"}
-          </Text>
-
-          <Text style={styles.discoveryTitle}>
-            {isAlreadyDiscovered ? "Already Discovered!" : "Animal Discovered!"}
-          </Text>
-
-          {discoveredSpecies.cover_image_url ? (
-            <Image
-              source={{ uri: discoveredSpecies.cover_image_url }}
-              style={styles.animalImage}
-              resizeMode="cover"
-            />
-          ) : (
-            <View style={styles.imagePlaceholder}>
-              <Text style={styles.placeholderText}>🐘</Text>
-            </View>
-          )}
-
-          <Text style={styles.animalName}>{discoveredSpecies.common_name}</Text>
-
-          <Text style={styles.scientificName}>
-            {discoveredSpecies.scientific_name}
-          </Text>
-
-          <Text style={styles.discoveryDescription}>
-            {isAlreadyDiscovered
-              ? "This animal is already part of your ZooDex collection."
-              : "Congratulations! This animal has been added to your ZooDex collection."}
-          </Text>
-
-          {unlockedCosmetics.length > 0 && (
-            <View style={styles.cosmeticUnlockCard}>
-              <Text style={styles.cosmeticUnlockTitle}>
-                🎁 New Cosmetic Unlocked!
-              </Text>
-
-              {unlockedCosmetics.map((cosmetic) => (
-                <Text
-                  key={cosmetic.cosmetic_id}
-                  style={styles.cosmeticUnlockName}
-                >
-                  {cosmetic.cosmetic_name}
-                </Text>
-              ))}
-
-              <Text style={styles.cosmeticUnlockDescription}>
-                Visit your Profile to equip your new cosmetic.
-              </Text>
-            </View>
-          )}
-
-          {cosmeticError && (
-            <Text style={styles.cosmeticError}>
-              Cosmetic unlock failed: {cosmeticError}
-            </Text>
-          )}
-
-          {discoveredSpecies.description ? (
-            <Text style={styles.animalDescription}>
-              {discoveredSpecies.description}
-            </Text>
-          ) : null}
-
-          <TouchableOpacity style={styles.zooDexButton} onPress={onOpenZooDex}>
-            <Text style={styles.zooDexButtonText}>View My ZooDex</Text>
-          </TouchableOpacity>
-
+    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+      <View style={styles.page}>
+        <StatusBar style="light" />
+        <View style={styles.header}>
           <TouchableOpacity
-            style={styles.scanAgainButton}
-            onPress={() => {
-              setDiscoveredSpecies(null);
-              setUnlockedCosmetics([]);
-              setCosmeticError(null);
-              setIsAlreadyDiscovered(false);
-            }}
+            onPress={onBack}
+            style={styles.backButton}
+            accessibilityRole="button"
           >
-            <Text style={styles.scanAgainText}>Discover Another Animal</Text>
+            <Ionicons name="arrow-back" size={19} color={C.teal} />
+            <Text style={styles.backButtonText}>Back</Text>
           </TouchableOpacity>
-        </View>
-      ) : qrScannerActive ? (
-        <AnimalScanner
-          onCancel={() => setQrScannerActive(false)}
-          onQRCodeScanned={handleQRCodeScanned}
-        />
-      ) : (
-        <>
-          <View style={styles.placeholder}>
-            <Text style={styles.cameraIcon}>📷</Text>
 
-            <Text style={styles.cardTitle}>Ready for your next discovery?</Text>
-
-            <Text style={styles.description}>
-              Scan an animal's QR code to add it to your ZooDex collection.
+          <View style={styles.heading}>
+            <Text style={styles.title}>Scan an Animal</Text>
+            <Text style={styles.subtitle}>
+              Choose how you want to discover wildlife.
             </Text>
           </View>
+        </View>
 
-          <TouchableOpacity
-            style={styles.menuRow}
-            onPress={() => setQrScannerActive(true)}
-          >
-            <Text style={styles.menuIcon}>▦</Text>
+        <ScrollView
+          contentContainerStyle={styles.container}
+          showsVerticalScrollIndicator={false}
+        >
+          {discoveredSpecies ? (
+            <View style={styles.discoveryCard}>
+              <Ionicons
+                name={isAlreadyDiscovered ? "book-outline" : "checkmark-circle"}
+                size={42}
+                color={C.teal}
+              />
 
-            <View style={styles.menuContent}>
-              <Text style={styles.cardTitle}>Scan QR Code</Text>
-              <Text style={styles.menuDescription}>
-                Scan an animal's exhibit code
+              <Text style={styles.discoveryTitle}>
+                {isAlreadyDiscovered
+                  ? "Already Discovered!"
+                  : "Animal Discovered!"}
               </Text>
-            </View>
 
-            <Text style={styles.arrow}>›</Text>
-          </TouchableOpacity>
+              {discoveredSpecies.cover_image_url ? (
+                <Image
+                  source={{ uri: discoveredSpecies.cover_image_url }}
+                  style={styles.animalImage}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View style={styles.imagePlaceholder}>
+                  <Ionicons name="paw-outline" size={65} color={C.muted} />
+                </View>
+              )}
 
-          <TouchableOpacity
-            style={styles.menuRow}
-            onPress={() =>
-              Alert.alert(
-                "AI recognition",
-                "AI image recognition is not connected yet.",
-              )
-            }
-          >
-            <Text style={styles.menuIcon}>✨</Text>
-
-            <View style={styles.menuContent}>
-              <Text style={styles.cardTitle}>Identify with Camera</Text>
-              <Text style={styles.menuDescription}>
-                Identify an animal using AI recognition
+              <Text style={styles.animalName}>
+                {discoveredSpecies.common_name}
               </Text>
+
+              <Text style={styles.scientificName}>
+                {discoveredSpecies.scientific_name}
+              </Text>
+
+              <Text style={styles.discoveryDescription}>
+                {isAlreadyDiscovered
+                  ? "This animal is already part of your ZooDex collection."
+                  : "Congratulations! This animal has been added to your ZooDex collection."}
+              </Text>
+
+              {unlockedCosmetics.length > 0 && (
+                <View style={styles.cosmeticUnlockCard}>
+                  <Ionicons name="gift-outline" size={26} color={C.teal} />
+
+                  <Text style={styles.cosmeticUnlockTitle}>
+                    New Cosmetic Unlocked!
+                  </Text>
+
+                  {unlockedCosmetics.map((cosmetic) => (
+                    <Text
+                      key={cosmetic.cosmetic_id}
+                      style={styles.cosmeticUnlockName}
+                    >
+                      {cosmetic.cosmetic_name}
+                    </Text>
+                  ))}
+
+                  <Text style={styles.cosmeticUnlockDescription}>
+                    Visit your Profile to equip your new cosmetic.
+                  </Text>
+                </View>
+              )}
+
+              {cosmeticError && (
+                <Text style={styles.cosmeticError}>
+                  Cosmetic unlock failed: {cosmeticError}
+                </Text>
+              )}
+
+              {discoveredSpecies.description ? (
+                <Text style={styles.animalDescription}>
+                  {discoveredSpecies.description}
+                </Text>
+              ) : null}
+
+              <TouchableOpacity
+                style={styles.zooDexButton}
+                onPress={onOpenZooDex}
+              >
+                <Ionicons name="book-outline" size={19} color={C.white} />
+                <Text style={styles.zooDexButtonText}>View My ZooDex</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.scanAgainButton}
+                onPress={() => {
+                  setDiscoveredSpecies(null);
+                  setUnlockedCosmetics([]);
+                  setCosmeticError(null);
+                  setIsAlreadyDiscovered(false);
+                }}
+              >
+                <Text style={styles.scanAgainText}>
+                  Discover Another Animal
+                </Text>
+              </TouchableOpacity>
             </View>
+          ) : qrScannerActive ? (
+            <AnimalScanner
+              onCancel={() => setQrScannerActive(false)}
+              onQRCodeScanned={handleQRCodeScanned}
+            />
+          ) : (
+            <>
+              <View style={styles.placeholder}>
+                <Ionicons name="paw-outline" size={54} color={C.teal} />
 
-            <Text style={styles.arrow}>›</Text>
-          </TouchableOpacity>
+                <Text style={styles.cardTitle}>
+                  Ready for your next discovery?
+                </Text>
 
-          <TouchableOpacity style={styles.zooDexButton} onPress={onOpenZooDex}>
-            <Text style={styles.zooDexButtonText}>View My ZooDex</Text>
-          </TouchableOpacity>
-        </>
-      )}
-    </ScrollView>
+                <Text style={styles.description}>
+                  Scan an animal's QR code to add it to your ZooDex collection.
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.menuRow}
+                onPress={() => setQrScannerActive(true)}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="qr-code-outline" size={30} color={C.teal} />
+
+                <View style={styles.menuContent}>
+                  <Text style={styles.cardTitle}>Scan QR Code</Text>
+                  <Text style={styles.menuDescription}>
+                    Scan an animal's exhibit code
+                  </Text>
+                </View>
+
+                <Ionicons name="chevron-forward" size={21} color={C.teal} />
+              </TouchableOpacity>
+
+              {/* AI Recognition - Disabled */}
+              <View style={[styles.menuRow, styles.disabledMenuRow]}>
+                <Ionicons name="camera-outline" size={30} color={C.muted} />
+
+                <View style={styles.menuContent}>
+                  <Text style={styles.disabledCardTitle}>
+                    Identify with Camera
+                  </Text>
+                  <Text style={styles.disabledMenuDescription}>
+                    AI animal recognition is coming soon
+                  </Text>
+                </View>
+
+                <View style={styles.comingSoonBadge}>
+                  <Text style={styles.comingSoonText}>Soon</Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={styles.zooDexButton}
+                onPress={onOpenZooDex}
+              >
+                <Ionicons name="book-outline" size={19} color={C.white} />
+                <Text style={styles.zooDexButtonText}>View My ZooDex</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </ScrollView>
+      </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
+  safe: {
+    flex: 1,
+    backgroundColor: C.teal,
+  },
   page: {
     flex: 1,
-    backgroundColor: "#F7FAF8",
+    backgroundColor: C.bg,
   },
   container: {
     padding: 20,
     paddingBottom: 40,
     gap: 16,
   },
-  back: {
+
+  // ==========================================
+  // BACK BUTTON
+  // ==========================================
+  backButton: {
     alignSelf: "flex-start",
-    paddingVertical: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginBottom: 20,
+    paddingVertical: 6,
+    paddingLeft: 12,
+    paddingRight: 16,
+    borderRadius: 20,
+    backgroundColor: C.pale,
   },
-  backText: {
-    color: "#34857B",
-    fontSize: 16,
+  backButtonText: {
+    color: C.teal,
+    fontSize: 14,
     fontWeight: "700",
+  },
+
+  // ==========================================
+  // HEADER
+  // ==========================================
+  header: {
+    backgroundColor: C.teal,
+    paddingHorizontal: 22,
+    paddingTop: 8,
+    paddingBottom: 28,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
   },
   heading: {
     gap: 6,
+    marginTop: -15,
     marginBottom: 8,
   },
   title: {
-    color: "#1C2B23",
+    color: C.white,
     fontSize: 26,
     fontWeight: "800",
   },
   subtitle: {
-    color: "#8E9A94",
+    color: C.white,
     fontSize: 14,
   },
+
+  // ==========================================
+  // SCANNER PLACEHOLDER
+  // ==========================================
   placeholder: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: C.white,
     borderRadius: 20,
     padding: 24,
     alignItems: "center",
     gap: 12,
     borderWidth: 1,
-    borderColor: "#E5EAE8",
-  },
-  cameraIcon: {
-    fontSize: 54,
+    borderColor: C.border,
   },
   cardTitle: {
-    color: "#1C2B23",
+    color: C.text,
     fontSize: 16,
     fontWeight: "800",
   },
   description: {
-    color: "#8E9A94",
+    color: C.muted,
     fontSize: 13,
     textAlign: "center",
     lineHeight: 20,
   },
+
+  // ==========================================
+  // SCANNER MENU
+  // ==========================================
   menuRow: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: C.white,
     borderRadius: 16,
     padding: 16,
     flexDirection: "row",
     alignItems: "center",
     gap: 14,
     borderWidth: 1,
-    borderColor: "#E5EAE8",
-  },
-  menuIcon: {
-    fontSize: 25,
+    borderColor: C.border,
   },
   menuContent: {
     flex: 1,
     gap: 5,
   },
   menuDescription: {
-    color: "#8E9A94",
+    color: C.muted,
     fontSize: 12,
   },
-  arrow: {
-    color: "#34857B",
-    fontSize: 25,
+
+  // ==========================================
+  // DISABLED CAMERA OPTION
+  // ==========================================
+  disabledMenuRow: {
+    backgroundColor: C.bg,
+    borderColor: C.border,
+    opacity: 0.8,
   },
+  disabledCardTitle: {
+    color: C.muted,
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  disabledMenuDescription: {
+    color: C.muted,
+    fontSize: 12,
+  },
+  comingSoonBadge: {
+    backgroundColor: C.border,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  comingSoonText: {
+    color: C.muted,
+    fontSize: 10,
+    fontWeight: "800",
+  },
+
+  // ==========================================
+  // ZOODEX BUTTON
+  // ==========================================
   zooDexButton: {
-    backgroundColor: "#34857B",
+    backgroundColor: C.teal,
     padding: 16,
     borderRadius: 15,
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 9,
     marginTop: 4,
     width: "100%",
   },
   zooDexButtonText: {
-    color: "#FFFFFF",
+    color: C.white,
     fontSize: 15,
     fontWeight: "800",
   },
+
+  // ==========================================
+  // DISCOVERY RESULT
+  // ==========================================
   discoveryCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: C.white,
     borderRadius: 20,
     padding: 22,
     alignItems: "center",
     gap: 14,
     borderWidth: 1,
-    borderColor: "#E5EAE8",
-  },
-  discoveryIcon: {
-    fontSize: 42,
+    borderColor: C.border,
   },
   discoveryTitle: {
-    color: "#1C2B23",
+    color: C.text,
     fontSize: 23,
     fontWeight: "800",
     textAlign: "center",
@@ -333,79 +446,84 @@ const styles = StyleSheet.create({
     width: "100%",
     height: 220,
     borderRadius: 16,
-    backgroundColor: "#E5EAE8",
+    backgroundColor: C.border,
   },
   imagePlaceholder: {
     width: "100%",
     height: 180,
     borderRadius: 16,
-    backgroundColor: "#E5EAE8",
+    backgroundColor: C.border,
     justifyContent: "center",
     alignItems: "center",
   },
-  placeholderText: {
-    fontSize: 65,
-  },
   animalName: {
-    color: "#1C2B23",
+    color: C.text,
     fontSize: 22,
     fontWeight: "800",
     textAlign: "center",
   },
   scientificName: {
-    color: "#8E9A94",
+    color: C.muted,
     fontSize: 14,
     fontStyle: "italic",
   },
   discoveryDescription: {
-    color: "#68766F",
+    color: C.muted,
     fontSize: 14,
     textAlign: "center",
     lineHeight: 21,
   },
   animalDescription: {
-    color: "#68766F",
+    color: C.muted,
     fontSize: 14,
     lineHeight: 21,
     textAlign: "center",
   },
+
+  // ==========================================
+  // SCAN AGAIN
+  // ==========================================
   scanAgainButton: {
     padding: 12,
   },
   scanAgainText: {
-    color: "#34857B",
+    color: C.teal,
     fontSize: 14,
     fontWeight: "700",
   },
+
+  // ==========================================
+  // COSMETIC UNLOCK
+  // ==========================================
   cosmeticUnlockCard: {
     width: "100%",
-    backgroundColor: "#EAF6EF",
+    backgroundColor: C.bg,
     borderRadius: 14,
     padding: 16,
     alignItems: "center",
     gap: 8,
     borderWidth: 1,
-    borderColor: "#C8E6D2",
+    borderColor: C.border,
   },
   cosmeticUnlockTitle: {
-    color: "#26734D",
+    color: C.teal,
     fontSize: 16,
     fontWeight: "800",
     textAlign: "center",
   },
   cosmeticUnlockName: {
-    color: "#1C2B23",
+    color: C.text,
     fontSize: 17,
     fontWeight: "800",
     textAlign: "center",
   },
   cosmeticUnlockDescription: {
-    color: "#68766F",
+    color: C.muted,
     fontSize: 12,
     textAlign: "center",
   },
   cosmeticError: {
-    color: "#B45309",
+    color: C.muted,
     fontSize: 13,
     textAlign: "center",
     lineHeight: 20,
