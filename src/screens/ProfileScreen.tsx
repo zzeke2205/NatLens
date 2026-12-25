@@ -981,7 +981,6 @@ export default function ProfileScreen() {
   useFocusEffect(useCallback(() => resetView, [resetView]));
 
   const changeTab = (tab: CollectionTab) => {
-    resetView();
     setActiveTab(tab);
   };
 
