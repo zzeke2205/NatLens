@@ -73,40 +73,40 @@ export default function AnimalScannerScreen({
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
-      <View style={styles.page}>
+    <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
+      <View style={s.page}>
         <StatusBar style="light" />
-        <View style={styles.header}>
+        <View style={s.header}>
           <TouchableOpacity
             onPress={onBack}
-            style={styles.backButton}
+            style={s.backButton}
             accessibilityRole="button"
           >
             <Ionicons name="arrow-back" size={19} color={C.teal} />
-            <Text style={styles.backButtonText}>Back</Text>
+            <Text style={s.backButtonText}>Back</Text>
           </TouchableOpacity>
 
-          <View style={styles.heading}>
-            <Text style={styles.title}>Scan an Animal</Text>
-            <Text style={styles.subtitle}>
+          <View style={s.heading}>
+            <Text style={s.title}>Scan an Animal</Text>
+            <Text style={s.subtitle}>
               Choose how you want to discover wildlife.
             </Text>
           </View>
         </View>
 
         <ScrollView
-          contentContainerStyle={styles.container}
+          contentContainerStyle={s.container}
           showsVerticalScrollIndicator={false}
         >
           {discoveredSpecies ? (
-            <View style={styles.discoveryCard}>
+            <View style={s.discoveryCard}>
               <Ionicons
                 name={isAlreadyDiscovered ? "book-outline" : "checkmark-circle"}
                 size={42}
                 color={C.teal}
               />
 
-              <Text style={styles.discoveryTitle}>
+              <Text style={s.discoveryTitle}>
                 {isAlreadyDiscovered
                   ? "Already Discovered!"
                   : "Animal Discovered!"}
@@ -115,74 +115,69 @@ export default function AnimalScannerScreen({
               {discoveredSpecies.cover_image_url ? (
                 <Image
                   source={{ uri: discoveredSpecies.cover_image_url }}
-                  style={styles.animalImage}
+                  style={s.animalImage}
                   resizeMode="cover"
                 />
               ) : (
-                <View style={styles.imagePlaceholder}>
+                <View style={s.imagePlaceholder}>
                   <Ionicons name="paw-outline" size={65} color={C.muted} />
                 </View>
               )}
 
-              <Text style={styles.animalName}>
-                {discoveredSpecies.common_name}
-              </Text>
+              <Text style={s.animalName}>{discoveredSpecies.common_name}</Text>
 
-              <Text style={styles.scientificName}>
+              <Text style={s.scientificName}>
                 {discoveredSpecies.scientific_name}
               </Text>
 
-              <Text style={styles.discoveryDescription}>
+              <Text style={s.discoveryDescription}>
                 {isAlreadyDiscovered
                   ? "This animal is already part of your ZooDex collection."
                   : "Congratulations! This animal has been added to your ZooDex collection."}
               </Text>
 
               {unlockedCosmetics.length > 0 && (
-                <View style={styles.cosmeticUnlockCard}>
+                <View style={s.cosmeticUnlockCard}>
                   <Ionicons name="gift-outline" size={26} color={C.teal} />
 
-                  <Text style={styles.cosmeticUnlockTitle}>
+                  <Text style={s.cosmeticUnlockTitle}>
                     New Cosmetic Unlocked!
                   </Text>
 
                   {unlockedCosmetics.map((cosmetic) => (
                     <Text
                       key={cosmetic.cosmetic_id}
-                      style={styles.cosmeticUnlockName}
+                      style={s.cosmeticUnlockName}
                     >
                       {cosmetic.cosmetic_name}
                     </Text>
                   ))}
 
-                  <Text style={styles.cosmeticUnlockDescription}>
+                  <Text style={s.cosmeticUnlockDescription}>
                     Visit your Profile to equip your new cosmetic.
                   </Text>
                 </View>
               )}
 
               {cosmeticError && (
-                <Text style={styles.cosmeticError}>
+                <Text style={s.cosmeticError}>
                   Cosmetic unlock failed: {cosmeticError}
                 </Text>
               )}
 
               {discoveredSpecies.description ? (
-                <Text style={styles.animalDescription}>
+                <Text style={s.animalDescription}>
                   {discoveredSpecies.description}
                 </Text>
               ) : null}
 
-              <TouchableOpacity
-                style={styles.zooDexButton}
-                onPress={onOpenZooDex}
-              >
+              <TouchableOpacity style={s.zooDexButton} onPress={onOpenZooDex}>
                 <Ionicons name="book-outline" size={19} color={C.white} />
-                <Text style={styles.zooDexButtonText}>View My ZooDex</Text>
+                <Text style={s.zooDexButtonText}>View My ZooDex</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.scanAgainButton}
+                style={s.scanAgainButton}
                 onPress={() => {
                   setDiscoveredSpecies(null);
                   setUnlockedCosmetics([]);
@@ -190,9 +185,7 @@ export default function AnimalScannerScreen({
                   setIsAlreadyDiscovered(false);
                 }}
               >
-                <Text style={styles.scanAgainText}>
-                  Discover Another Animal
-                </Text>
+                <Text style={s.scanAgainText}>Discover Another Animal</Text>
               </TouchableOpacity>
             </View>
           ) : qrScannerActive ? (
@@ -202,28 +195,26 @@ export default function AnimalScannerScreen({
             />
           ) : (
             <>
-              <View style={styles.placeholder}>
+              <View style={s.placeholder}>
                 <Ionicons name="paw-outline" size={54} color={C.teal} />
 
-                <Text style={styles.cardTitle}>
-                  Ready for your next discovery?
-                </Text>
+                <Text style={s.cardTitle}>Ready for your next discovery?</Text>
 
-                <Text style={styles.description}>
+                <Text style={s.description}>
                   Scan an animal's QR code to add it to your ZooDex collection.
                 </Text>
               </View>
 
               <TouchableOpacity
-                style={styles.menuRow}
+                style={s.menuRow}
                 onPress={() => setQrScannerActive(true)}
                 activeOpacity={0.75}
               >
                 <Ionicons name="qr-code-outline" size={30} color={C.teal} />
 
-                <View style={styles.menuContent}>
-                  <Text style={styles.cardTitle}>Scan QR Code</Text>
-                  <Text style={styles.menuDescription}>
+                <View style={s.menuContent}>
+                  <Text style={s.cardTitle}>Scan QR Code</Text>
+                  <Text style={s.menuDescription}>
                     Scan an animal's exhibit code
                   </Text>
                 </View>
@@ -232,29 +223,24 @@ export default function AnimalScannerScreen({
               </TouchableOpacity>
 
               {/* AI Recognition - Disabled */}
-              <View style={[styles.menuRow, styles.disabledMenuRow]}>
+              <View style={[s.menuRow, s.disabledMenuRow]}>
                 <Ionicons name="camera-outline" size={30} color={C.muted} />
 
-                <View style={styles.menuContent}>
-                  <Text style={styles.disabledCardTitle}>
-                    Identify with Camera
-                  </Text>
-                  <Text style={styles.disabledMenuDescription}>
+                <View style={s.menuContent}>
+                  <Text style={s.disabledCardTitle}>Identify with Camera</Text>
+                  <Text style={s.disabledMenuDescription}>
                     AI animal recognition is coming soon
                   </Text>
                 </View>
 
-                <View style={styles.comingSoonBadge}>
-                  <Text style={styles.comingSoonText}>Soon</Text>
+                <View style={s.comingSoonBadge}>
+                  <Text style={s.comingSoonText}>Soon</Text>
                 </View>
               </View>
 
-              <TouchableOpacity
-                style={styles.zooDexButton}
-                onPress={onOpenZooDex}
-              >
+              <TouchableOpacity style={s.zooDexButton} onPress={onOpenZooDex}>
                 <Ionicons name="book-outline" size={19} color={C.white} />
-                <Text style={styles.zooDexButtonText}>View My ZooDex</Text>
+                <Text style={s.zooDexButtonText}>View My ZooDex</Text>
               </TouchableOpacity>
             </>
           )}
@@ -264,7 +250,7 @@ export default function AnimalScannerScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
   // ==========================================
   // BASE LAYOUT
   // ==========================================

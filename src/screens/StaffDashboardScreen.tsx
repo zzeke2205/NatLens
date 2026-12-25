@@ -1,71 +1,74 @@
+import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { supabase } from "@/lib/supabase";
 
-const COLORS = {
-  primary: "#34857B",
-  background: "#F5F7F8",
+const C = {
+  teal: "#34857B",
+  bg: "#F7F6F2",
   text: "#1C2B23",
   muted: "#8E9A94",
   border: "#E5EAE8",
   white: "#FFFFFF",
-  secondary: "#E9F1F0",
-  body: "#52635B",
+  lightRed: "#FDECEC",
+  red: "#D9534F",
+  pale: "#E9F1F0",
 };
 
 const managementItems = [
   {
     title: "Animal Management",
     description: "Add, edit and manage animal information.",
-    icon: "🦁",
+    icon: "paw-outline",
     route: "/staff/animals" as const,
   },
   {
-    title: "Reward Management",
-    description: "Manage available rewards, tokens and stock.",
-    icon: "🎁",
-    route: "/staff/rewards" as const,
+    title: "Redemption Management",
+    description: "Review and process visitor reward redemptions.",
+    icon: "ticket-outline",
+    route: "/staff/redemptions" as const,
   },
   {
     title: "Cosmetic Management",
     description: "Manage avatars, frames and cosmetic unlock requirements.",
-    icon: "🎨",
+    icon: "color-palette-outline",
     route: "/staff/cosmetics" as const,
   },
   {
     title: "Badge Management",
     description:
       "Manage achievement badges, unlock criteria and visitor awards.",
-    icon: "🏅",
+    icon: "ribbon-outline",
     route: "/staff/badges" as const,
-  },
-  {
-    title: "Redemption Management",
-    description: "Review and process visitor reward redemptions.",
-    icon: "🎟️",
-    route: "/staff/redemptions" as const,
   },
   {
     title: "Mission Management",
     description: "Create and manage visitor missions.",
-    icon: "🎯",
+    icon: "flag-outline",
     route: "/staff/missions" as const,
+  },
+  {
+    title: "Reward Management",
+    description: "Manage available rewards, tokens and stock.",
+    icon: "gift-outline",
+    route: "/staff/rewards" as const,
   },
   {
     title: "Visitor Management",
     description: "View visitor profiles, collections and activity.",
-    icon: "👥",
+    icon: "people-outline",
     route: "/staff/visitors" as const,
   },
 ];
@@ -128,14 +131,15 @@ export default function StaffDashboardScreen() {
   if (checkingAccess) {
     return (
       <SafeAreaView style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <ActivityIndicator size="large" color={C.teal} />
         <Text style={styles.loadingText}>Checking staff access...</Text>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.page}>
+      <StatusBar style="dark" />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -152,7 +156,9 @@ export default function StaffDashboardScreen() {
             style={styles.logoutButton}
             onPress={handleLogout}
             disabled={loggingOut}
+            activeOpacity={0.75}
           >
+            <Ionicons name="log-out-outline" size={17} color={C.red} />
             <Text style={styles.logoutText}>
               {loggingOut ? "Logging out..." : "Logout"}
             </Text>
@@ -184,7 +190,13 @@ export default function StaffDashboardScreen() {
             activeOpacity={0.75}
           >
             <View style={styles.cardIcon}>
-              <Text style={styles.iconText}>{item.icon}</Text>
+              <Ionicons
+                name={
+                  item.icon as React.ComponentProps<typeof Ionicons>["name"]
+                }
+                size={25}
+                color={C.teal}
+              />
             </View>
 
             <View style={styles.cardContent}>
@@ -192,7 +204,7 @@ export default function StaffDashboardScreen() {
               <Text style={styles.cardDescription}>{item.description}</Text>
             </View>
 
-            <Text style={styles.arrow}>›</Text>
+            <Ionicons name="chevron-forward" size={20} color={C.teal} />
           </TouchableOpacity>
         ))}
         <Text style={styles.footer}>NATLENS Staff Portal</Text>
@@ -202,25 +214,32 @@ export default function StaffDashboardScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
+  // ==========================================
+  // LAYOUT
+  // ==========================================
+  page: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: C.bg,
   },
   loadingContainer: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: COLORS.background,
+    backgroundColor: C.bg,
   },
   loadingText: {
     marginTop: 12,
-    color: COLORS.muted,
+    color: C.muted,
     fontSize: 14,
   },
   scrollContent: {
     padding: 20,
     paddingBottom: 40,
   },
+
+  // ==========================================
+  // HEADER
+  // ==========================================
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -228,121 +247,136 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   brand: {
+    color: C.teal,
     fontSize: 12,
     fontWeight: "900",
     letterSpacing: 2,
-    color: COLORS.primary,
     marginBottom: 5,
   },
   headerTitle: {
+    color: C.text,
     fontSize: 25,
     fontWeight: "900",
-    color: COLORS.text,
   },
   headerSubtitle: {
+    color: C.muted,
     fontSize: 13,
-    color: COLORS.muted,
     marginTop: 4,
   },
+
+  // ==========================================
+  // LOGOUT
+  // ==========================================
   logoutButton: {
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: C.lightRed,
     paddingHorizontal: 15,
     paddingVertical: 10,
     borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.red,
   },
   logoutText: {
-    color: "#D9534F",
-    fontWeight: "800",
+    color: C.red,
     fontSize: 13,
+    fontWeight: "800",
   },
+
+  // ==========================================
+  // WELCOME CARD
+  // ==========================================
   welcomeCard: {
-    backgroundColor: COLORS.primary,
+    backgroundColor: C.teal,
     borderRadius: 18,
     padding: 22,
     marginBottom: 28,
   },
   welcomeLabel: {
-    color: "#D7EFEB",
+    color: C.pale,
     fontSize: 11,
     fontWeight: "900",
     letterSpacing: 1.5,
     marginBottom: 10,
   },
   welcomeTitle: {
-    color: COLORS.white,
+    color: C.white,
     fontSize: 24,
     fontWeight: "900",
     marginBottom: 7,
   },
   welcomeDescription: {
-    color: COLORS.white,
+    color: C.white,
     fontSize: 13,
     opacity: 0.9,
   },
+
+  // ==========================================
+  // MANAGEMENT SECTION
+  // ==========================================
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 13,
     marginTop: 4,
+    marginBottom: 13,
   },
   sectionTitle: {
+    color: C.text,
     fontSize: 18,
     fontWeight: "900",
-    color: COLORS.text,
   },
   sectionCount: {
+    color: C.muted,
     fontSize: 12,
-    color: COLORS.muted,
     fontWeight: "700",
   },
+
+  // ==========================================
+  // MANAGEMENT CARD
+  // ==========================================
   managementCard: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: COLORS.white,
-    borderRadius: 15,
+    backgroundColor: C.white,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: C.border,
+    borderRadius: 15,
     padding: 15,
     marginBottom: 12,
   },
   cardIcon: {
     width: 46,
     height: 46,
-    borderRadius: 13,
-    backgroundColor: COLORS.secondary,
     justifyContent: "center",
     alignItems: "center",
+    backgroundColor: C.bg,
+    borderRadius: 13,
     marginRight: 13,
-  },
-  iconText: {
-    fontSize: 23,
   },
   cardContent: {
     flex: 1,
   },
   cardTitle: {
+    color: C.text,
     fontSize: 14,
     fontWeight: "900",
-    color: COLORS.text,
     marginBottom: 5,
   },
   cardDescription: {
+    color: C.muted,
     fontSize: 12,
-    color: COLORS.body,
     lineHeight: 17,
   },
-  arrow: {
-    fontSize: 28,
-    color: COLORS.primary,
-    marginLeft: 8,
-  },
+
+  // ==========================================
+  // FOOTER
+  // ==========================================
   footer: {
-    textAlign: "center",
-    color: COLORS.muted,
+    color: C.muted,
     fontSize: 11,
+    textAlign: "center",
     marginTop: 20,
   },
 });

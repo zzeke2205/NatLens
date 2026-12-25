@@ -1,9 +1,26 @@
 import { supabase } from "@/lib/supabase";
-import { useEffect, useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import { router, Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import {
+    useEffect,
+    useRef,
+    useState,
+    type ComponentRef,
+    type ReactNode,
+} from "react";
 import {
     ActivityIndicator,
     Alert,
-    SafeAreaView,
+    BackHandler,
+    FlatList,
+    Image,
+    Keyboard,
+    KeyboardAvoidingView,
+    Platform,
+    Pressable,
+    RefreshControl,
     ScrollView,
     StyleSheet,
     Switch,
@@ -12,9 +29,34 @@ import {
     TouchableOpacity,
     View,
 } from "react-native";
+import {
+    SafeAreaView,
+    useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
-type CosmeticType = "avatar" | "frame";
+const C = {
+  teal: "#34857B",
+  pale: "#E9F1F0",
+  white: "#FFFFFF",
+  bg: "#F5F7F8",
+  text: "#1C2B23",
+  textSoft: "#52645C",
+  muted: "#6F7C76",
+  border: "#E5EAE8",
+  chip: "#F0F3F2",
+  red: "#C0392B",
+  redPale: "#FCEDEB",
+  green: "#2F7D4F",
+  greenPale: "#E3F3E8",
+  amber: "#8A5A00",
+  amberPale: "#FFF2D6",
+  overlay: "rgba(0,0,0,0.45)",
+};
 
+const BUCKET = "natlens-assets";
+const FOLDERS = { avatar: "avatars", frame: "frames" } as const;
+
+type CosmeticType = keyof typeof FOLDERS;
 type UnlockMethod =
   | "species"
   | "category"
@@ -22,6 +64,8 @@ type UnlockMethod =
   | "mission_count"
   | "redemption"
   | "admin";
+type StatusFilter = "All" | "Active" | "Inactive";
+type TypeFilter = "All" | "Avatar" | "Frame";
 
 type Cosmetic = {
   id: string;
@@ -50,13 +94,23 @@ type CosmeticForm = {
   unlock_value: string;
 };
 
-type CosmeticOwner = {
+type Owner = {
   user_id: string;
   display_name: string | null;
   obtained_from: string;
-  source_id: string | null;
   obtained_at: string;
 };
+type SpeciesOption = { id: string; common_name: string; is_published: boolean };
+type CategoryOption = { id: string; name: string };
+type Visitor = { user_id: string; username: string };
+type PickedImage = { uri: string; mimeType?: string };
+type FormErrors = Partial<
+  Record<
+    "name" | "unlock_species_id" | "unlock_category_id" | "unlock_value",
+    string
+  >
+>;
+type Sheet = { kind: "menu" | "grant" | "owners"; cosmetic: Cosmetic };
 
 const emptyForm: CosmeticForm = {
   name: "",
@@ -70,7 +124,7 @@ const emptyForm: CosmeticForm = {
   unlock_value: "",
 };
 
-const unlockMethods: { label: string; value: UnlockMethod }[] = [
+const UNLOCK_METHODS: { label: string; value: UnlockMethod }[] = [
   { label: "Species", value: "species" },
   { label: "Category", value: "category" },
   { label: "Species Count", value: "species_count" },
@@ -79,565 +133,1205 @@ const unlockMethods: { label: string; value: UnlockMethod }[] = [
   { label: "Admin", value: "admin" },
 ];
 
+const getStoragePath = (url: string) => {
+  const marker = `/${BUCKET}/`;
+  const index = url.indexOf(marker);
+  if (index === -1) return null;
+  return decodeURIComponent(url.substring(index + marker.length).split("?")[0]);
+};
+
 export default function CosmeticManagementScreen() {
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [isStaff, setIsStaff] = useState(false);
-
+  const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [cosmetics, setCosmetics] = useState<Cosmetic[]>([]);
-  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const [species, setSpecies] = useState<SpeciesOption[]>([]);
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [pickingSpecies, setPickingSpecies] = useState(false);
+  const [speciesQuery, setSpeciesQuery] = useState("");
+
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("All");
+
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<CosmeticForm>(emptyForm);
+  const [picked, setPicked] = useState<PickedImage | null>(null);
+  const [errors, setErrors] = useState<FormErrors>({});
+  const snapshot = useRef("");
+  const formScroll = useRef<ComponentRef<typeof ScrollView>>(null);
 
-  const [grantCosmetic, setGrantCosmetic] = useState<Cosmetic | null>(null);
-  const [visitorId, setVisitorId] = useState("");
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [visitorQuery, setVisitorQuery] = useState("");
+  const [visitors, setVisitors] = useState<Visitor[]>([]);
+  const [visitor, setVisitor] = useState<Visitor | null>(null);
+  const [searching, setSearching] = useState(false);
   const [granting, setGranting] = useState(false);
-
-  const [selectedOwners, setSelectedOwners] = useState<Cosmetic | null>(null);
-  const [owners, setOwners] = useState<CosmeticOwner[]>([]);
+  const [owners, setOwners] = useState<Owner[]>([]);
   const [loadingOwners, setLoadingOwners] = useState(false);
+  const ownersRequest = useRef(0);
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
-    checkStaffAccess();
+    (async () => {
+      const { data, error } = await supabase.rpc("is_staff");
+      if (!error && data) {
+        setIsStaff(true);
+        await Promise.all([loadCosmetics(), loadOptions()]);
+      }
+      setLoading(false);
+    })();
   }, []);
 
-  const checkStaffAccess = async () => {
-    setLoading(true);
-
-    const { data: staff, error } = await supabase.rpc("is_staff");
-
-    if (error || !staff) {
-      setIsStaff(false);
-      setLoading(false);
+  // Search visitors by username, after the user pauses typing
+  useEffect(() => {
+    const query = visitorQuery.trim();
+    setVisitors([]);
+    if (query.length < 2 || visitor) {
+      setSearching(false);
       return;
     }
-
-    setIsStaff(true);
-    await loadCosmetics();
-    setLoading(false);
-  };
+    let stale = false;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      const { data, error } = await supabase.rpc("staff_search_visitors", {
+        p_query: query,
+      });
+      if (stale) return;
+      setSearching(false);
+      if (error) Alert.alert("Search failed", error.message);
+      else setVisitors((data ?? []) as Visitor[]);
+    }, 350);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [visitorQuery, visitor]);
 
   const loadCosmetics = async () => {
     const { data, error } = await supabase.rpc("staff_list_cosmetics");
-
     if (error) {
       Alert.alert("Error", error.message);
       return;
     }
-
     setCosmetics((data ?? []) as Cosmetic[]);
   };
 
-  const updateField = (field: keyof CosmeticForm, value: string | boolean) => {
-    setForm((previous) => ({
-      ...previous,
-      [field]: value,
-    }));
-  };
-
-  const startNewCosmetic = () => {
-    setEditingId(null);
-    setForm(emptyForm);
-    setShowForm(true);
-  };
-
-  const startEditing = (cosmetic: Cosmetic) => {
-    setEditingId(cosmetic.id);
-
-    setForm({
-      name: cosmetic.name,
-      description: cosmetic.description ?? "",
-      image_url: cosmetic.image_url ?? "",
-      cosmetic_type: cosmetic.cosmetic_type,
-      is_active: cosmetic.is_active,
-      unlock_method: cosmetic.unlock_method,
-      unlock_species_id: cosmetic.unlock_species_id ?? "",
-      unlock_category_id: cosmetic.unlock_category_id ?? "",
-      unlock_value:
-        cosmetic.unlock_value !== null ? String(cosmetic.unlock_value) : "",
-    });
-
-    setShowForm(true);
-  };
-
-  const saveCosmetic = async () => {
-    const name = form.name.trim();
-
-    if (!name) {
-      Alert.alert("Missing information", "Cosmetic name is required.");
+  const loadOptions = async () => {
+    const [speciesResult, categoriesResult] = await Promise.all([
+      supabase
+        .from("species")
+        .select("id, common_name, is_published")
+        .order("common_name"),
+      supabase.from("species_categories").select("id, name").order("name"),
+    ]);
+    const error = speciesResult.error ?? categoriesResult.error;
+    if (error) {
+      Alert.alert("Error", error.message);
       return;
     }
+    setSpecies(speciesResult.data ?? []);
+    setCategories(categoriesResult.data ?? []);
+  };
 
+  const speciesName = (id: string | null) =>
+    species.find((item) => item.id === id)?.common_name ?? "Unknown species";
+
+  const unlockLabel = (c: Cosmetic) => {
+    const label = UNLOCK_METHODS.find(
+      (m) => m.value === c.unlock_method,
+    )?.label;
+    if (c.unlock_method === "species")
+      return `${label}: ${speciesName(c.unlock_species_id)}`;
+    if (c.unlock_method === "category") {
+      const category = categories.find(
+        (item) => item.id === c.unlock_category_id,
+      );
+      return `${label}: ${category?.name ?? "Unknown category"}`;
+    }
+    return c.unlock_value !== null ? `${label}: ${c.unlock_value}` : label;
+  };
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([loadCosmetics(), loadOptions()]);
+    setRefreshing(false);
+  };
+
+  const updateField = (field: keyof CosmeticForm, value: string | boolean) => {
+    setForm((previous) => ({ ...previous, [field]: value }));
+    setErrors((previous) => ({ ...previous, [field]: undefined }));
+  };
+
+  const takeSnapshot = (values: CosmeticForm, image: PickedImage | null) =>
+    JSON.stringify([values, image?.uri ?? null]);
+
+  const openForm = (values: CosmeticForm, id: string | null) => {
+    setEditingId(id);
+    setForm(values);
+    setPicked(null);
+    setErrors({});
+    snapshot.current = takeSnapshot(values, null);
+    setShowForm(true);
+  };
+
+  const startEditing = (c: Cosmetic) =>
+    openForm(
+      {
+        name: c.name,
+        description: c.description ?? "",
+        image_url: c.image_url ?? "",
+        cosmetic_type: c.cosmetic_type,
+        is_active: c.is_active,
+        unlock_method: c.unlock_method,
+        unlock_species_id: c.unlock_species_id ?? "",
+        unlock_category_id: c.unlock_category_id ?? "",
+        unlock_value: c.unlock_value !== null ? String(c.unlock_value) : "",
+      },
+      c.id,
+    );
+
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingId(null);
+    setPicked(null);
+    setErrors({});
+  };
+
+  const requestCloseForm = () => {
+    if (saving) return;
+    if (takeSnapshot(form, picked) === snapshot.current) {
+      closeForm();
+      return;
+    }
+    Alert.alert("Discard changes?", "Your changes have not been saved.", [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: closeForm },
+    ]);
+  };
+
+  const closeSheet = () => {
+    if (granting) return;
+    ownersRequest.current += 1;
+    setSheet(null);
+  };
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (pickingSpecies) {
+          setPickingSpecies(false);
+          return true;
+        }
+        if (sheet) {
+          closeSheet();
+          return true;
+        }
+        if (showForm) {
+          requestCloseForm();
+          return true;
+        }
+        return false;
+      },
+    );
+    return () => subscription.remove();
+  });
+
+  const pickImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(
+        "Permission Required",
+        "Please allow gallery access to select an image.",
+      );
+      return;
+    }
+    // Frames skip the crop editor so transparency is not flattened
+    const isFrame = form.cosmetic_type === "frame";
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      allowsEditing: !isFrame,
+      aspect: [1, 1],
+      quality: isFrame ? 1 : 0.8,
+    });
+    if (!result.canceled && result.assets.length > 0) {
+      const { uri, mimeType } = result.assets[0];
+      setPicked({ uri, mimeType });
+    }
+  };
+
+  const uploadImage = async (image: PickedImage, name: string) => {
+    const response = await fetch(image.uri);
+    const body = await response.arrayBuffer();
+    const extension =
+      image.uri.split(/[?#]/)[0].split(".").pop()?.toLowerCase() || "jpg";
+    const slug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "cosmetic";
+    const path = `${FOLDERS[form.cosmetic_type]}/${slug}-${Date.now()}.${extension}`;
+    const contentType =
+      image.mimeType ?? (extension === "png" ? "image/png" : "image/jpeg");
+
+    const { error } = await supabase.storage
+      .from(BUCKET)
+      .upload(path, body, { contentType, upsert: false });
+    if (error) throw error;
+
+    return {
+      path,
+      url: supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl,
+    };
+  };
+
+  const handleSave = async () => {
+    const name = form.name.trim();
     const needsSpecies = form.unlock_method === "species";
     const needsCategory = form.unlock_method === "category";
     const needsValue =
       form.unlock_method === "species_count" ||
       form.unlock_method === "mission_count";
-
-    if (needsSpecies && !form.unlock_species_id.trim()) {
-      Alert.alert(
-        "Missing species ID",
-        "Enter the species ID for this unlock requirement.",
-      );
-      return;
-    }
-
-    if (needsCategory && !form.unlock_category_id.trim()) {
-      Alert.alert(
-        "Missing category ID",
-        "Enter the category ID for this unlock requirement.",
-      );
-      return;
-    }
-
     const unlockValue = needsValue ? Number(form.unlock_value) : null;
 
+    const next: FormErrors = {};
+    if (!name) next.name = "Enter the cosmetic name.";
+    if (needsSpecies && !form.unlock_species_id.trim()) {
+      next.unlock_species_id = "Choose a species.";
+    }
+    if (needsCategory && !form.unlock_category_id.trim()) {
+      next.unlock_category_id = "Choose a category.";
+    }
     if (
       needsValue &&
-      (form.unlock_value.trim() === "" ||
-        !Number.isInteger(unlockValue) ||
-        unlockValue === null ||
-        unlockValue <= 0)
+      !(Number.isInteger(unlockValue) && Number(unlockValue) > 0)
     ) {
-      Alert.alert(
-        "Invalid requirement",
-        "Enter a positive whole number for the unlock requirement.",
-      );
+      next.unlock_value = "Enter a positive whole number.";
+    }
+    setErrors(next);
+
+    if (next.name) {
+      formScroll.current?.scrollTo({ y: 0, animated: true });
+      return;
+    }
+    if (Object.keys(next).length > 0) {
+      formScroll.current?.scrollToEnd({ animated: true });
       return;
     }
 
     setSaving(true);
+    const oldUrl = form.image_url || null;
+    let uploadedPath: string | null = null;
 
-    const { data, error } = await supabase.rpc("staff_save_cosmetic", {
-      p_cosmetic_id: editingId,
-      p_name: name,
-      p_description: form.description.trim() || null,
-      p_image_url: form.image_url.trim() || null,
-      p_cosmetic_type: form.cosmetic_type,
-      p_is_active: form.is_active,
-      p_unlock_method: form.unlock_method,
-      p_unlock_species_id: needsSpecies ? form.unlock_species_id.trim() : null,
-      p_unlock_category_id: needsCategory
-        ? form.unlock_category_id.trim()
-        : null,
-      p_unlock_value: unlockValue,
-    });
+    try {
+      let imageUrl = oldUrl;
+      if (picked) {
+        const uploaded = await uploadImage(picked, name);
+        uploadedPath = uploaded.path;
+        imageUrl = uploaded.url;
+      }
 
-    setSaving(false);
+      const { error } = await supabase.rpc("staff_save_cosmetic", {
+        p_cosmetic_id: editingId,
+        p_name: name,
+        p_description: form.description.trim() || null,
+        p_image_url: imageUrl,
+        p_cosmetic_type: form.cosmetic_type,
+        p_is_active: form.is_active,
+        p_unlock_method: form.unlock_method,
+        p_unlock_species_id: needsSpecies
+          ? form.unlock_species_id.trim()
+          : null,
+        p_unlock_category_id: needsCategory
+          ? form.unlock_category_id.trim()
+          : null,
+        p_unlock_value: unlockValue,
+      });
+      if (error) throw error;
 
-    if (error) {
-      Alert.alert("Save failed", error.message);
-      return;
+      // Delete the replaced image, unless another cosmetic still uses it
+      const oldPath =
+        oldUrl && oldUrl !== imageUrl ? getStoragePath(oldUrl) : null;
+      const shared = cosmetics.some(
+        (c) => c.id !== editingId && c.image_url === oldUrl,
+      );
+      if (oldPath && !shared) {
+        const { error: removeError } = await supabase.storage
+          .from(BUCKET)
+          .remove([oldPath]);
+        if (removeError)
+          console.warn("Old image not deleted:", removeError.message);
+      }
+
+      Alert.alert(
+        "Success",
+        editingId ? "Cosmetic updated." : "New cosmetic added.",
+      );
+      closeForm();
+      await loadCosmetics();
+    } catch (error: any) {
+      if (uploadedPath) {
+        await supabase.storage.from(BUCKET).remove([uploadedPath]);
+      }
+      Alert.alert(
+        "Save failed",
+        error?.message ?? "Could not save the cosmetic.",
+      );
+    } finally {
+      setSaving(false);
     }
-
-    Alert.alert(
-      "Success",
-      editingId ? "Cosmetic information updated." : "New cosmetic added.",
-    );
-
-    setShowForm(false);
-    setEditingId(null);
-    setForm(emptyForm);
-
-    await loadCosmetics();
   };
 
-  const toggleActive = async (cosmetic: Cosmetic) => {
+  const toggleActive = async (c: Cosmetic) => {
     const { error } = await supabase.rpc("staff_save_cosmetic", {
-      p_cosmetic_id: cosmetic.id,
-      p_name: cosmetic.name,
-      p_description: cosmetic.description,
-      p_image_url: cosmetic.image_url,
-      p_cosmetic_type: cosmetic.cosmetic_type,
-      p_is_active: !cosmetic.is_active,
-      p_unlock_method: cosmetic.unlock_method,
-      p_unlock_species_id: cosmetic.unlock_species_id,
-      p_unlock_category_id: cosmetic.unlock_category_id,
-      p_unlock_value: cosmetic.unlock_value,
+      p_cosmetic_id: c.id,
+      p_name: c.name,
+      p_description: c.description,
+      p_image_url: c.image_url,
+      p_cosmetic_type: c.cosmetic_type,
+      p_is_active: !c.is_active,
+      p_unlock_method: c.unlock_method,
+      p_unlock_species_id: c.unlock_species_id,
+      p_unlock_category_id: c.unlock_category_id,
+      p_unlock_value: c.unlock_value,
     });
-
     if (error) {
       Alert.alert("Update failed", error.message);
       return;
     }
-
     await loadCosmetics();
   };
 
-  const openGrantForm = (cosmetic: Cosmetic) => {
-    setGrantCosmetic(cosmetic);
-    setVisitorId("");
+  const confirmToggle = (c: Cosmetic) => {
+    const action = c.is_active ? "Deactivate" : "Activate";
+    setSheet(null);
+    Alert.alert(
+      `${action} cosmetic?`,
+      `${c.name} will be ${c.is_active ? "inactive" : "active"}.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: action, onPress: () => toggleActive(c) },
+      ],
+    );
   };
 
-  const submitGrant = async () => {
-    if (!grantCosmetic) return;
+  const openGrant = (cosmetic: Cosmetic) => {
+    setVisitorQuery("");
+    setVisitor(null);
+    setSheet({ kind: "grant", cosmetic });
+  };
 
-    const userId = visitorId.trim();
+  const openOwners = async (cosmetic: Cosmetic) => {
+    const request = ++ownersRequest.current;
+    setOwners([]);
+    setLoadingOwners(true);
+    setSheet({ kind: "owners", cosmetic });
 
-    if (!userId) {
-      Alert.alert("Missing information", "Enter the visitor's user ID.");
-      return;
-    }
-
-    setGranting(true);
-
-    const { data, error } = await supabase.rpc("staff_grant_cosmetic", {
-      p_user_id: userId,
-      p_cosmetic_id: grantCosmetic.id,
+    const { data, error } = await supabase.rpc("staff_list_cosmetic_owners", {
+      p_cosmetic_id: cosmetic.id,
     });
+    if (request !== ownersRequest.current) return;
+    setLoadingOwners(false);
+    if (error) Alert.alert("Unable to load owners", error.message);
+    else setOwners((data ?? []) as Owner[]);
+  };
 
+  const grant = async (c: Cosmetic, target: Visitor) => {
+    setGranting(true);
+    const { data, error } = await supabase.rpc("staff_grant_cosmetic", {
+      p_user_id: target.user_id,
+      p_cosmetic_id: c.id,
+    });
     setGranting(false);
 
     if (error) {
       Alert.alert("Grant failed", error.message);
       return;
     }
-
     if (data === false) {
-      Alert.alert("Already owned", "This visitor already owns this cosmetic.");
+      Alert.alert(
+        "Already owned",
+        `${target.username} already owns this cosmetic.`,
+      );
       return;
     }
-
-    Alert.alert("Success", "Cosmetic granted to visitor.");
-    setGrantCosmetic(null);
-    setVisitorId("");
+    Alert.alert("Success", `${c.name} granted to ${target.username}.`);
+    setSheet(null);
     await loadCosmetics();
   };
 
-  const openOwners = async (cosmetic: Cosmetic) => {
-    setSelectedOwners(cosmetic);
-    setOwners([]);
-    setLoadingOwners(true);
-
-    const { data, error } = await supabase.rpc("staff_list_cosmetic_owners", {
-      p_cosmetic_id: cosmetic.id,
-    });
-
-    setLoadingOwners(false);
-
-    if (error) {
-      Alert.alert("Unable to load owners", error.message);
-      return;
-    }
-
-    setOwners((data ?? []) as CosmeticOwner[]);
+  const confirmGrant = (c: Cosmetic) => {
+    if (!visitor) return;
+    Alert.alert("Grant cosmetic?", `Give ${c.name} to ${visitor.username}?`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Grant", onPress: () => grant(c, visitor) },
+    ]);
   };
 
-  if (loading) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#34857B" />
-        <Text style={styles.muted}>Checking staff access...</Text>
-      </View>
-    );
-  }
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)");
+  };
 
-  if (!isStaff) {
+  const query = search.trim().toLowerCase();
+  const visible = cosmetics.filter(
+    (c) =>
+      (statusFilter === "All" || c.is_active === (statusFilter === "Active")) &&
+      (typeFilter === "All" || c.cosmetic_type === typeFilter.toLowerCase()) &&
+      c.name.toLowerCase().includes(query),
+  );
+  const currentImage = picked?.uri || form.image_url;
+
+  if (loading || !isStaff) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.title}>Access Denied</Text>
-        <Text style={styles.muted}>
-          You do not have permission to access cosmetic management.
-        </Text>
-      </View>
+      <SafeAreaView style={styles.safe}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <StatusBar style="dark" />
+        <Header title="Cosmetic Management" onBack={goBack} />
+        <View style={styles.center}>
+          {loading ? (
+            <>
+              <ActivityIndicator size="large" color={C.teal} />
+              <Text style={styles.muted}>Checking staff access...</Text>
+            </>
+          ) : (
+            <>
+              <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
+              <Text style={styles.emptyTitle}>Access Denied</Text>
+              <Text style={styles.muted}>
+                You do not have permission to access cosmetic management.
+              </Text>
+            </>
+          )}
+        </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.title}>Cosmetic Management</Text>
-        <Text style={styles.muted}>
-          Manage visitor avatars, frames, unlock requirements and ownership.
-        </Text>
+    <View style={styles.flex}>
+      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+        <Stack.Screen
+          options={{ headerShown: false, gestureEnabled: !showForm }}
+        />
+        <StatusBar style="dark" />
+        <View style={styles.screen}>
+          <Header title="Cosmetic Management" onBack={goBack}>
+            <TouchableOpacity
+              style={styles.addButton}
+              onPress={() => openForm(emptyForm, null)}
+              accessibilityRole="button"
+              accessibilityLabel="Add new cosmetic"
+            >
+              <Ionicons name="add" size={18} color={C.white} />
+              <Text style={styles.buttonText}>Add</Text>
+            </TouchableOpacity>
+          </Header>
 
-        <TouchableOpacity
-          style={styles.primaryButton}
-          onPress={startNewCosmetic}
-        >
-          <Text style={styles.buttonText}>+ Add New Cosmetic</Text>
-        </TouchableOpacity>
-
-        {showForm && (
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>
-              {editingId ? "Edit Cosmetic" : "Add Cosmetic"}
-            </Text>
-
-            <Field
-              label="Cosmetic Name *"
-              value={form.name}
-              onChange={(v) => updateField("name", v)}
-            />
-
-            <Field
-              label="Description"
-              value={form.description}
-              onChange={(v) => updateField("description", v)}
-              multiline
-            />
-
-            <Field
-              label="Image URL"
-              value={form.image_url}
-              onChange={(v) => updateField("image_url", v)}
-            />
-
-            <Text style={styles.label}>Cosmetic Type *</Text>
-            <View style={styles.optionRow}>
-              {(["avatar", "frame"] as CosmeticType[]).map((type) => (
-                <OptionButton
-                  key={type}
-                  label={type === "avatar" ? "Avatar" : "Frame"}
-                  selected={form.cosmetic_type === type}
-                  onPress={() => updateField("cosmetic_type", type)}
-                />
-              ))}
+          <View style={styles.toolbar}>
+            <View style={styles.searchBox}>
+              <Ionicons name="search-outline" size={19} color={C.muted} />
+              <TextInput
+                style={styles.searchInput}
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search cosmetic name"
+                placeholderTextColor={C.muted}
+                autoCorrect={false}
+                autoCapitalize="none"
+                returnKeyType="search"
+              />
+              {search.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => setSearch("")}
+                  hitSlop={12}
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons name="close-circle" size={19} color={C.muted} />
+                </TouchableOpacity>
+              )}
             </View>
+            <Segmented
+              options={["All", "Active", "Inactive"] as StatusFilter[]}
+              selected={statusFilter}
+              onSelect={setStatusFilter}
+            />
+            <Segmented
+              options={["All", "Avatar", "Frame"] as TypeFilter[]}
+              selected={typeFilter}
+              onSelect={setTypeFilter}
+            />
+          </View>
 
-            <Text style={styles.label}>Unlock Method *</Text>
-            <View style={styles.optionGrid}>
-              {unlockMethods.map((method) => (
-                <OptionButton
-                  key={method.value}
-                  label={method.label}
-                  selected={form.unlock_method === method.value}
-                  onPress={() => {
-                    updateField("unlock_method", method.value);
-                    updateField("unlock_species_id", "");
-                    updateField("unlock_category_id", "");
-                    updateField("unlock_value", "");
+          <FlatList
+            data={visible}
+            keyExtractor={(c) => c.id}
+            contentContainerStyle={[
+              styles.list,
+              { paddingBottom: insets.bottom + 24 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                tintColor={C.teal}
+                colors={[C.teal]}
+              />
+            }
+            ListEmptyComponent={
+              <View style={styles.empty}>
+                <Ionicons name="ribbon-outline" size={40} color={C.muted} />
+                <Text style={styles.emptyTitle}>
+                  {cosmetics.length === 0 ? "No cosmetics yet" : "No matches"}
+                </Text>
+                <Text style={styles.muted}>
+                  {cosmetics.length === 0
+                    ? "Tap Add to create the first record."
+                    : "Try another name or filter."}
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                style={styles.card}
+                onPress={() => startEditing(item)}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${item.name}`}
+              >
+                {item.image_url ? (
+                  <Image
+                    source={{ uri: item.image_url }}
+                    style={styles.thumbnail}
+                    resizeMode="contain"
+                  />
+                ) : (
+                  <View style={[styles.thumbnail, styles.thumbnailEmpty]}>
+                    <Ionicons name="image-outline" size={24} color={C.muted} />
+                  </View>
+                )}
+                <View style={styles.flex}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.subtitle} numberOfLines={1}>
+                    {item.cosmetic_type === "avatar" ? "Avatar" : "Frame"},{" "}
+                    {item.ownership_count} owner(s)
+                  </Text>
+                  <View style={styles.metaRow}>
+                    <View
+                      style={[
+                        styles.badge,
+                        item.is_active && styles.badgeActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.badgeText,
+                          item.is_active && styles.badgeTextActive,
+                        ]}
+                      >
+                        {item.is_active ? "Active" : "Inactive"}
+                      </Text>
+                    </View>
+                    <Text style={styles.meta} numberOfLines={1}>
+                      {unlockLabel(item)}
+                    </Text>
+                  </View>
+                </View>
+                <TouchableOpacity
+                  style={styles.iconButton}
+                  onPress={() => setSheet({ kind: "menu", cosmetic: item })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`More actions for ${item.name}`}
+                >
+                  <Ionicons
+                    name="ellipsis-horizontal"
+                    size={22}
+                    color={C.textSoft}
+                  />
+                </TouchableOpacity>
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      </SafeAreaView>
+
+      {showForm && (
+        <SafeAreaView
+          style={styles.overlayFill}
+          edges={["top", "left", "right"]}
+        >
+          <Header
+            title={editingId ? "Edit Cosmetic" : "Add Cosmetic"}
+            onBack={requestCloseForm}
+            icon="close"
+          />
+          <KeyboardAvoidingView
+            style={styles.screen}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+          >
+            <ScrollView
+              ref={formScroll}
+              contentContainerStyle={styles.formContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Section title="Basics">
+                <Field
+                  label="Cosmetic Name *"
+                  value={form.name}
+                  onChange={(v) => updateField("name", v)}
+                  error={errors.name}
+                />
+                <Field
+                  label="Description"
+                  value={form.description}
+                  onChange={(v) => updateField("description", v)}
+                  multiline
+                />
+                <Text style={styles.label}>Cosmetic Type *</Text>
+                <Chips
+                  options={[
+                    { label: "Avatar", value: "avatar" },
+                    { label: "Frame", value: "frame" },
+                  ]}
+                  selected={form.cosmetic_type}
+                  onSelect={(type) => {
+                    if (type === form.cosmetic_type) return;
+                    updateField("cosmetic_type", type);
+                    setPicked(null); // crop and folder depend on the type
                   }}
                 />
-              ))}
-            </View>
+              </Section>
 
-            {form.unlock_method === "species" && (
-              <Field
-                label="Species ID *"
-                value={form.unlock_species_id}
-                onChange={(v) => updateField("unlock_species_id", v)}
-              />
-            )}
-
-            {form.unlock_method === "category" && (
-              <Field
-                label="Category ID *"
-                value={form.unlock_category_id}
-                onChange={(v) => updateField("unlock_category_id", v)}
-              />
-            )}
-
-            {(form.unlock_method === "species_count" ||
-              form.unlock_method === "mission_count") && (
-              <Field
-                label={
-                  form.unlock_method === "species_count"
-                    ? "Required Species Count *"
-                    : "Required Mission Count *"
-                }
-                value={form.unlock_value}
-                onChange={(v) => updateField("unlock_value", v)}
-                keyboardType="numeric"
-              />
-            )}
-
-            {(form.unlock_method === "redemption" ||
-              form.unlock_method === "admin") && (
-              <Text style={styles.helper}>
-                {form.unlock_method === "redemption"
-                  ? "This cosmetic is intended to be obtained through redemption."
-                  : "This cosmetic is intended for manual staff grants."}
-              </Text>
-            )}
-
-            <View style={styles.switchRow}>
-              <Text style={styles.label}>Active Cosmetic</Text>
-              <Switch
-                value={form.is_active}
-                onValueChange={(v) => updateField("is_active", v)}
-                trackColor={{ true: "#34857B" }}
-              />
-            </View>
-
-            <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={saveCosmetic}
-              disabled={saving}
-            >
-              <Text style={styles.buttonText}>
-                {saving ? "Saving..." : "Save Cosmetic"}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => {
-                setShowForm(false);
-                setEditingId(null);
-                setForm(emptyForm);
-              }}
-            >
-              <Text style={styles.cancelText}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {grantCosmetic && (
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>Grant Cosmetic</Text>
-            <Text style={styles.muted}>Granting: {grantCosmetic.name}</Text>
-
-            <Field
-              label="Visitor User ID *"
-              value={visitorId}
-              onChange={setVisitorId}
-            />
-
-            <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={submitGrant}
-              disabled={granting}
-            >
-              <Text style={styles.buttonText}>
-                {granting ? "Granting..." : "Confirm Grant"}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => {
-                setGrantCosmetic(null);
-                setVisitorId("");
-              }}
-            >
-              <Text style={styles.cancelText}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {selectedOwners && (
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>
-              Owners: {selectedOwners.name}
-            </Text>
-
-            {loadingOwners ? (
-              <ActivityIndicator color="#34857B" />
-            ) : owners.length === 0 ? (
-              <Text style={styles.muted}>
-                No visitors own this cosmetic yet.
-              </Text>
-            ) : (
-              owners.map((owner) => (
-                <View key={owner.user_id} style={styles.ownerCard}>
-                  <Text style={styles.rewardName}>
-                    {owner.display_name || "Unnamed Visitor"}
+              <Section title="Image">
+                {currentImage ? (
+                  <Image
+                    source={{ uri: currentImage }}
+                    style={styles.preview}
+                    resizeMode="contain"
+                  />
+                ) : null}
+                <TouchableOpacity
+                  style={styles.outlineButton}
+                  onPress={pickImage}
+                >
+                  <Ionicons name="image-outline" size={18} color={C.teal} />
+                  <Text style={styles.outlineButtonText}>
+                    {currentImage ? "Change Image" : "Select Image"}
                   </Text>
-                  <Text style={styles.detail}>User ID: {owner.user_id}</Text>
-                  <Text style={styles.detail}>
-                    Obtained from: {owner.obtained_from}
+                </TouchableOpacity>
+                {currentImage ? (
+                  <TouchableOpacity
+                    style={styles.removeButton}
+                    onPress={() => {
+                      setPicked(null);
+                      updateField("image_url", "");
+                    }}
+                  >
+                    <Ionicons name="trash-outline" size={17} color={C.red} />
+                    <Text style={styles.removeText}>Remove Image</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </Section>
+
+              <Section title="Unlock Requirement">
+                <Chips
+                  options={UNLOCK_METHODS}
+                  selected={form.unlock_method}
+                  onSelect={(method) => {
+                    if (method === form.unlock_method) return;
+                    setForm((previous) => ({
+                      ...previous,
+                      unlock_method: method as UnlockMethod,
+                      unlock_species_id: "",
+                      unlock_category_id: "",
+                      unlock_value: "",
+                    }));
+                    setErrors((previous) => ({ name: previous.name }));
+                  }}
+                />
+                {form.unlock_method === "species" && (
+                  <View style={styles.field}>
+                    <Text style={styles.label}>Species *</Text>
+                    <TouchableOpacity
+                      style={[
+                        styles.input,
+                        styles.row,
+                        errors.unlock_species_id ? styles.inputError : null,
+                      ]}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        setSpeciesQuery("");
+                        setPickingSpecies(true);
+                      }}
+                      accessibilityRole="button"
+                    >
+                      <Text
+                        style={[
+                          styles.flex,
+                          { color: form.unlock_species_id ? C.text : C.muted },
+                        ]}
+                      >
+                        {form.unlock_species_id
+                          ? speciesName(form.unlock_species_id)
+                          : "Select species"}
+                      </Text>
+                      <Ionicons name="chevron-down" size={18} color={C.teal} />
+                    </TouchableOpacity>
+                    {errors.unlock_species_id && (
+                      <Text style={styles.errorText}>
+                        {errors.unlock_species_id}
+                      </Text>
+                    )}
+                  </View>
+                )}
+                {form.unlock_method === "category" && (
+                  <View style={styles.field}>
+                    <Text style={styles.label}>Category *</Text>
+                    <Chips
+                      options={categories.map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                      }))}
+                      selected={form.unlock_category_id}
+                      onSelect={(id) => updateField("unlock_category_id", id)}
+                    />
+                    {errors.unlock_category_id && (
+                      <Text style={styles.errorText}>
+                        {errors.unlock_category_id}
+                      </Text>
+                    )}
+                  </View>
+                )}
+                {(form.unlock_method === "species_count" ||
+                  form.unlock_method === "mission_count") && (
+                  <Field
+                    label={
+                      form.unlock_method === "species_count"
+                        ? "Required Species Count *"
+                        : "Required Mission Count *"
+                    }
+                    value={form.unlock_value}
+                    onChange={(v) => updateField("unlock_value", v)}
+                    error={errors.unlock_value}
+                    numeric
+                  />
+                )}
+                {form.unlock_method === "redemption" && (
+                  <Text style={styles.muted}>
+                    Visitors obtain this cosmetic through redemption.
                   </Text>
-                  <Text style={styles.detail}>
-                    Obtained: {new Date(owner.obtained_at).toLocaleDateString()}
+                )}
+                {form.unlock_method === "admin" && (
+                  <Text style={styles.muted}>
+                    Staff grant this cosmetic manually.
                   </Text>
+                )}
+              </Section>
+
+              <Section title="Visibility">
+                <View style={styles.row}>
+                  <View style={styles.flex}>
+                    <Text style={styles.label}>Active Cosmetic</Text>
+                    <Text style={styles.muted}>
+                      Turn off to mark this cosmetic inactive.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={form.is_active}
+                    onValueChange={(v) => updateField("is_active", v)}
+                    trackColor={{ true: C.teal }}
+                  />
                 </View>
-              ))
-            )}
+              </Section>
+            </ScrollView>
 
-            <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => {
-                setSelectedOwners(null);
-                setOwners([]);
-              }}
+            <View
+              style={[
+                styles.footer,
+                { paddingBottom: Math.max(insets.bottom, 14) },
+              ]}
             >
-              <Text style={styles.cancelText}>Close</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        <Text style={styles.sectionTitle}>
-          Cosmetic Records ({cosmetics.length})
-        </Text>
-
-        {cosmetics.map((cosmetic) => (
-          <View key={cosmetic.id} style={styles.cosmeticCard}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.rewardName}>{cosmetic.name}</Text>
-
-              <Text style={styles.muted}>
-                {cosmetic.description || "No description"}
-              </Text>
-
-              <Text style={styles.detail}>Type: {cosmetic.cosmetic_type}</Text>
-
-              <Text style={styles.detail}>
-                Unlock: {cosmetic.unlock_method.replace("_", " ")}
-              </Text>
-
-              {cosmetic.unlock_value !== null && (
-                <Text style={styles.detail}>
-                  Requirement: {cosmetic.unlock_value}
+              {Object.values(errors).some(Boolean) && (
+                <Text style={styles.footerError}>
+                  Fix the highlighted fields.
                 </Text>
               )}
-
-              <Text style={styles.detail}>
-                Owned by: {cosmetic.ownership_count} visitor(s)
-              </Text>
-
-              <Text
-                style={[
-                  styles.status,
-                  !cosmetic.is_active && styles.inactiveStatus,
-                ]}
-              >
-                {cosmetic.is_active ? "Active" : "Inactive"}
-              </Text>
+              <View style={styles.footerButtons}>
+                <TouchableOpacity
+                  style={styles.secondary}
+                  onPress={requestCloseForm}
+                  disabled={saving}
+                >
+                  <Text style={styles.secondaryText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.primary,
+                    styles.flex,
+                    saving && styles.disabled,
+                  ]}
+                  onPress={handleSave}
+                  disabled={saving}
+                >
+                  <Text style={styles.buttonText}>
+                    {saving ? "Saving..." : "Save Cosmetic"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      )}
 
-            <View style={styles.actions}>
-              <TouchableOpacity
-                style={styles.editButton}
-                onPress={() => startEditing(cosmetic)}
-              >
-                <Text style={styles.buttonText}>Edit</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={() => toggleActive(cosmetic)}
-              >
-                <Text style={styles.cancelText}>
-                  {cosmetic.is_active ? "Deactivate" : "Activate"}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.editButton}
-                onPress={() => openGrantForm(cosmetic)}
-              >
-                <Text style={styles.buttonText}>Grant</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={() => openOwners(cosmetic)}
-              >
-                <Text style={styles.cancelText}>Owners</Text>
-              </TouchableOpacity>
-            </View>
+      {pickingSpecies && (
+        <KeyboardAvoidingView
+          style={[styles.overlayFill, styles.dim]}
+          behavior="padding"
+        >
+          <Pressable
+            style={styles.flex}
+            onPress={() => setPickingSpecies(false)}
+            accessibilityLabel="Close"
+          />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <Text style={styles.sheetTitle}>Select species</Text>
+            <TextInput
+              style={styles.input}
+              value={speciesQuery}
+              onChangeText={setSpeciesQuery}
+              placeholder="Search by common name"
+              placeholderTextColor={C.muted}
+              autoCorrect={false}
+            />
+            <FlatList
+              style={styles.results}
+              data={species.filter((item) =>
+                item.common_name
+                  .toLowerCase()
+                  .includes(speciesQuery.trim().toLowerCase()),
+              )}
+              keyExtractor={(item) => item.id}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                <Text style={styles.muted}>No species found.</Text>
+              }
+              renderItem={({ item }) => (
+                <MenuItem
+                  icon={
+                    item.id === form.unlock_species_id
+                      ? "checkmark-circle"
+                      : "paw-outline"
+                  }
+                  label={
+                    item.is_published
+                      ? item.common_name
+                      : `${item.common_name} (Unpublished)`
+                  }
+                  onPress={() => {
+                    updateField("unlock_species_id", item.id);
+                    setPickingSpecies(false);
+                  }}
+                />
+              )}
+            />
+            <TouchableOpacity
+              style={[styles.secondary, styles.spaced]}
+              onPress={() => setPickingSpecies(false)}
+            >
+              <Text style={styles.secondaryText}>Close</Text>
+            </TouchableOpacity>
           </View>
-        ))}
+        </KeyboardAvoidingView>
+      )}
 
-        {cosmetics.length === 0 && (
-          <Text style={styles.muted}>No cosmetic records found.</Text>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+      {sheet && (
+        <KeyboardAvoidingView
+          style={[styles.overlayFill, styles.dim]}
+          behavior="padding"
+        >
+          <Pressable
+            style={styles.flex}
+            onPress={closeSheet}
+            accessibilityLabel="Close"
+          />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <Text style={styles.sheetTitle} numberOfLines={1}>
+              {sheet.kind === "grant"
+                ? "Grant "
+                : sheet.kind === "owners"
+                  ? "Owners of "
+                  : ""}
+              {sheet.cosmetic.name}
+            </Text>
+
+            {sheet.kind === "menu" && (
+              <>
+                <MenuItem
+                  icon="create-outline"
+                  label="Edit details"
+                  onPress={() => {
+                    setSheet(null);
+                    startEditing(sheet.cosmetic);
+                  }}
+                />
+                <MenuItem
+                  icon="gift-outline"
+                  label="Grant to visitor"
+                  onPress={() => openGrant(sheet.cosmetic)}
+                />
+                <MenuItem
+                  icon="people-outline"
+                  label="View owners"
+                  onPress={() => openOwners(sheet.cosmetic)}
+                />
+                <MenuItem
+                  icon={
+                    sheet.cosmetic.is_active
+                      ? "pause-circle-outline"
+                      : "play-circle-outline"
+                  }
+                  label={sheet.cosmetic.is_active ? "Deactivate" : "Activate"}
+                  destructive={sheet.cosmetic.is_active}
+                  onPress={() => confirmToggle(sheet.cosmetic)}
+                />
+              </>
+            )}
+
+            {sheet.kind === "grant" && (
+              <>
+                <TextInput
+                  style={styles.input}
+                  value={visitor ? visitor.username : visitorQuery}
+                  onChangeText={(v) => {
+                    setVisitor(null);
+                    setVisitorQuery(v);
+                  }}
+                  placeholder="Search by username"
+                  placeholderTextColor={C.muted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                {!visitor && (
+                  <ScrollView
+                    style={styles.results}
+                    keyboardShouldPersistTaps="handled"
+                  >
+                    {searching ? (
+                      <ActivityIndicator color={C.teal} />
+                    ) : visitors.length === 0 ? (
+                      <Text style={styles.muted}>
+                        {visitorQuery.trim().length < 2
+                          ? "Type at least 2 characters."
+                          : "No visitors found."}
+                      </Text>
+                    ) : (
+                      visitors.map((v) => (
+                        <MenuItem
+                          key={v.user_id}
+                          icon="person-outline"
+                          label={v.username}
+                          onPress={() => setVisitor(v)}
+                        />
+                      ))
+                    )}
+                  </ScrollView>
+                )}
+                <TouchableOpacity
+                  style={[
+                    styles.primary,
+                    styles.spaced,
+                    (!visitor || granting) && styles.disabled,
+                  ]}
+                  onPress={() => confirmGrant(sheet.cosmetic)}
+                  disabled={!visitor || granting}
+                >
+                  <Text style={styles.buttonText}>
+                    {granting ? "Granting..." : "Grant Cosmetic"}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
+
+            {sheet.kind === "owners" &&
+              (loadingOwners ? (
+                <ActivityIndicator color={C.teal} />
+              ) : (
+                <FlatList
+                  style={styles.results}
+                  data={owners}
+                  keyExtractor={(o) => o.user_id}
+                  ListEmptyComponent={
+                    <Text style={styles.muted}>
+                      No visitors own this cosmetic yet.
+                    </Text>
+                  }
+                  renderItem={({ item }) => (
+                    <View style={styles.owner}>
+                      <Text style={styles.name}>
+                        {item.display_name || "Unnamed Visitor"}
+                      </Text>
+                      <Text style={styles.muted}>
+                        Obtained from {item.obtained_from} on{" "}
+                        {new Date(item.obtained_at).toLocaleDateString()}
+                      </Text>
+                    </View>
+                  )}
+                />
+              ))}
+
+            <TouchableOpacity
+              style={[styles.secondary, styles.spaced]}
+              onPress={closeSheet}
+            >
+              <Text style={styles.secondaryText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      )}
+    </View>
+  );
+}
+
+function Header({
+  title,
+  onBack,
+  icon = "chevron-back",
+  children,
+}: {
+  title: string;
+  onBack: () => void;
+  icon?: "chevron-back" | "close";
+  children?: ReactNode;
+}) {
+  return (
+    <View style={styles.header}>
+      <TouchableOpacity
+        style={styles.iconButton}
+        onPress={onBack}
+        accessibilityRole="button"
+        accessibilityLabel={icon === "close" ? "Close" : "Go back"}
+      >
+        <Ionicons name={icon} size={24} color={C.text} />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle} numberOfLines={1}>
+        {title}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+function Segmented<T extends string>({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: T[];
+  selected: T;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    <View style={styles.segmented}>
+      {options.map((option) => {
+        const active = option === selected;
+        return (
+          <TouchableOpacity
+            key={option}
+            style={[styles.segment, active && styles.segmentActive]}
+            onPress={() => onSelect(option)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            <Text
+              style={[styles.segmentText, active && styles.segmentTextActive]}
+            >
+              {option}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+function Chips({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: { label: string; value: string }[];
+  selected: string;
+  onSelect: (value: string) => void;
+}) {
+  return (
+    <View style={styles.chipRow}>
+      {options.map((option) => {
+        const active = option.value === selected;
+        return (
+          <TouchableOpacity
+            key={option.value}
+            style={[styles.chip, active && styles.chipSelected]}
+            onPress={() => onSelect(option.value)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            <Text style={[styles.chipText, active && styles.chipTextSelected]}>
+              {option.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+function MenuItem({
+  icon,
+  label,
+  destructive = false,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  destructive?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={styles.menuItem}
+      onPress={onPress}
+      accessibilityRole="button"
+    >
+      <Ionicons name={icon} size={22} color={destructive ? C.red : C.teal} />
+      <Text style={[styles.menuItemText, destructive && { color: C.red }]}>
+        {label}
+      </Text>
+    </TouchableOpacity>
   );
 }
 
@@ -646,221 +1340,287 @@ function Field({
   value,
   onChange,
   multiline = false,
-  keyboardType = "default",
+  numeric = false,
+  error,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   multiline?: boolean;
-  keyboardType?: "default" | "numeric";
+  numeric?: boolean;
+  error?: string;
 }) {
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
-        style={[styles.input, multiline && styles.multiline]}
+        style={[
+          styles.input,
+          multiline && styles.multiline,
+          error ? styles.inputError : null,
+        ]}
         value={value}
         onChangeText={onChange}
         multiline={multiline}
-        keyboardType={keyboardType}
+        keyboardType={numeric ? "numeric" : "default"}
         textAlignVertical={multiline ? "top" : "center"}
         placeholder={`Enter ${label.replace(" *", "").toLowerCase()}`}
-        autoCapitalize="none"
+        placeholderTextColor={C.muted}
       />
+      {error && <Text style={styles.errorText}>{error}</Text>}
     </View>
   );
 }
 
-function OptionButton({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <TouchableOpacity
-      style={[styles.optionButton, selected && styles.selectedOption]}
-      onPress={onPress}
-    >
-      <Text style={[styles.optionText, selected && styles.selectedOptionText]}>
-        {label}
-      </Text>
-    </TouchableOpacity>
-  );
-}
-
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F5F7F8",
-  },
-  content: {
-    padding: 20,
-    paddingBottom: 40,
-  },
+  safe: { flex: 1, backgroundColor: C.white },
+  screen: { flex: 1, backgroundColor: C.bg },
+  flex: { flex: 1 },
   center: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
+    gap: 10,
     padding: 25,
-    backgroundColor: "#F5F7F8",
+    backgroundColor: C.bg,
   },
-  title: {
-    fontSize: 26,
-    fontWeight: "900",
-    color: "#1C2B23",
-    marginBottom: 6,
+  muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
+
+  header: {
+    height: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    backgroundColor: C.white,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 18,
+    fontWeight: "800",
+    color: C.text,
+    marginLeft: 4,
+  },
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addButton: {
+    height: 38,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 14,
+    marginRight: 8,
+    borderRadius: 9,
+    backgroundColor: C.teal,
+  },
+  buttonText: { color: C.white, fontWeight: "800" },
+
+  toolbar: { padding: 16, paddingBottom: 8, gap: 10 },
+  searchBox: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingHorizontal: 13,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 10,
+  },
+  searchInput: { flex: 1, fontSize: 14, color: C.text, paddingVertical: 0 },
+  segmented: {
+    flexDirection: "row",
+    padding: 3,
+    borderRadius: 10,
+    backgroundColor: C.border,
+  },
+  segment: {
+    flex: 1,
+    height: 34,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segmentActive: { backgroundColor: C.white },
+  segmentText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  segmentTextActive: { color: C.teal, fontWeight: "800" },
+
+  list: { padding: 16, paddingTop: 8 },
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 12,
+    paddingRight: 4,
+    marginBottom: 10,
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  thumbnail: {
+    width: 64,
+    height: 64,
+    borderRadius: 10,
+    backgroundColor: C.chip,
+  },
+  thumbnailEmpty: { alignItems: "center", justifyContent: "center" },
+  name: { fontSize: 15, fontWeight: "800", color: C.text },
+  subtitle: { fontSize: 12, color: C.muted, marginTop: 2 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 7 },
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: C.amberPale,
+  },
+  badgeActive: { backgroundColor: C.greenPale },
+  badgeText: { fontSize: 10, fontWeight: "800", color: C.amber },
+  badgeTextActive: { color: C.green },
+  meta: { flexShrink: 1, fontSize: 11, color: C.textSoft },
+  empty: { alignItems: "center", paddingTop: 60, gap: 6 },
+  emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
+
+  overlayFill: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: C.white,
+  },
+  dim: { backgroundColor: C.overlay },
+  formContent: { padding: 16, paddingBottom: 30 },
+  section: {
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+    padding: 16,
+    marginBottom: 14,
   },
   sectionTitle: {
-    fontSize: 19,
+    fontSize: 16,
     fontWeight: "800",
-    color: "#1C2B23",
-    marginTop: 24,
+    color: C.text,
     marginBottom: 14,
   },
-  muted: {
-    color: "#8E9A94",
-    fontSize: 13,
-    lineHeight: 20,
-  },
-  primaryButton: {
-    backgroundColor: "#34857B",
-    padding: 15,
-    borderRadius: 12,
-    alignItems: "center",
-    marginTop: 20,
-  },
-  buttonText: {
-    color: "#FFFFFF",
-    fontWeight: "800",
-  },
-  formCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-    marginTop: 20,
-  },
-  field: {
-    marginBottom: 14,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#1C2B23",
-    marginBottom: 7,
-  },
+  field: { marginBottom: 14 },
+  label: { fontSize: 13, fontWeight: "700", color: C.text, marginBottom: 7 },
   input: {
     borderWidth: 1,
-    borderColor: "#E5EAE8",
-    backgroundColor: "#FFFFFF",
+    borderColor: C.border,
+    backgroundColor: C.white,
     borderRadius: 10,
     padding: 12,
     fontSize: 14,
-    color: "#1C2B23",
+    color: C.text,
   },
-  multiline: {
-    height: 90,
-  },
-  switchRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginVertical: 12,
-  },
-  cosmeticCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 14,
-    padding: 15,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: "#E5EAE8",
-    gap: 12,
-  },
-  rewardName: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#1C2B23",
-    marginBottom: 5,
-  },
-  detail: {
-    fontSize: 13,
-    color: "#52635B",
-    marginTop: 5,
-  },
-  status: {
-    fontSize: 12,
-    color: "#34857B",
-    fontWeight: "700",
-    marginTop: 7,
-  },
-  inactiveStatus: {
-    color: "#B7791F",
-  },
-  actions: {
-    flexDirection: "row",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  editButton: {
-    backgroundColor: "#34857B",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-  },
-  cancelButton: {
-    backgroundColor: "#E9F1F0",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-    alignItems: "center",
-  },
-  cancelText: {
-    color: "#34857B",
-    fontWeight: "800",
-  },
-  optionRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: 16,
-  },
-  optionGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 16,
-  },
-  optionButton: {
-    borderWidth: 1,
-    borderColor: "#DCE5E1",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 9,
+  inputError: { borderColor: C.red, backgroundColor: C.redPale },
+  errorText: { color: C.red, fontSize: 12, marginTop: 5 },
+  multiline: { height: 110 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  chip: {
+    minHeight: 38,
+    justifyContent: "center",
     paddingHorizontal: 13,
-    paddingVertical: 10,
+    borderRadius: 19,
+    backgroundColor: C.chip,
+    borderWidth: 1,
+    borderColor: C.border,
   },
-  selectedOption: {
-    backgroundColor: "#34857B",
-    borderColor: "#34857B",
+  chipSelected: { backgroundColor: C.teal, borderColor: C.teal },
+  chipText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  chipTextSelected: { color: C.white },
+  preview: {
+    width: "100%",
+    aspectRatio: 1,
+    borderRadius: 10,
+    marginBottom: 10,
+    backgroundColor: C.chip,
   },
-  optionText: {
-    color: "#52635B",
-    fontSize: 12,
-    fontWeight: "700",
+  outlineButton: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: C.teal,
   },
-  selectedOptionText: {
-    color: "#FFFFFF",
+  outlineButtonText: { color: C.teal, fontWeight: "800" },
+  removeButton: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 8,
   },
-  helper: {
-    color: "#8E9A94",
-    fontSize: 12,
-    lineHeight: 18,
-    marginBottom: 12,
+  removeText: { color: C.red, fontWeight: "800" },
+  row: { flexDirection: "row", alignItems: "center", gap: 12 },
+
+  footer: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    backgroundColor: C.white,
+    borderTopWidth: 1,
+    borderTopColor: C.border,
   },
-  ownerCard: {
+  footerError: { color: C.red, fontSize: 12, marginBottom: 8 },
+  footerButtons: { flexDirection: "row", gap: 10 },
+  primary: {
+    height: 48,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    backgroundColor: C.teal,
+  },
+  secondary: {
+    height: 48,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    backgroundColor: C.pale,
+  },
+  secondaryText: { color: C.teal, fontWeight: "800" },
+  disabled: { opacity: 0.5 },
+  spaced: { marginTop: 14 },
+
+  sheet: {
+    maxHeight: "80%",
+    backgroundColor: C.white,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    padding: 18,
+  },
+  sheetTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: C.text,
+    marginBottom: 8,
+  },
+  menuItem: {
+    height: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  menuItemText: { flex: 1, fontSize: 14, fontWeight: "700", color: C.text },
+  results: { flexGrow: 0, flexShrink: 1, maxHeight: 260, marginTop: 8 },
+  owner: {
     padding: 12,
-    backgroundColor: "#F5F7F8",
+    backgroundColor: C.bg,
     borderRadius: 10,
     marginBottom: 10,
   },

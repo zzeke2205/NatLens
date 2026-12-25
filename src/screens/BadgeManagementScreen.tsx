@@ -1,9 +1,26 @@
 import { supabase } from "@/lib/supabase";
-import { useEffect, useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import { router, Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import {
+    useEffect,
+    useRef,
+    useState,
+    type ComponentRef,
+    type ReactNode,
+} from "react";
 import {
     ActivityIndicator,
     Alert,
-    SafeAreaView,
+    BackHandler,
+    FlatList,
+    Image,
+    Keyboard,
+    KeyboardAvoidingView,
+    Platform,
+    Pressable,
+    RefreshControl,
     ScrollView,
     StyleSheet,
     Switch,
@@ -12,7 +29,31 @@ import {
     TouchableOpacity,
     View,
 } from "react-native";
+import {
+    SafeAreaView,
+    useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
+const C = {
+  teal: "#34857B",
+  pale: "#E9F1F0",
+  white: "#FFFFFF",
+  bg: "#F5F7F8",
+  text: "#1C2B23",
+  textSoft: "#52645C",
+  muted: "#6F7C76",
+  border: "#E5EAE8",
+  chip: "#F0F3F2",
+  red: "#C0392B",
+  redPale: "#FCEDEB",
+  green: "#2F7D4F",
+  greenPale: "#E3F3E8",
+  amber: "#8A5A00",
+  amberPale: "#FFF2D6",
+  overlay: "rgba(0,0,0,0.45)",
+};
+
+const BUCKET = "natlens-assets";
 type CriterionType =
   | "species"
   | "species_count"
@@ -20,7 +61,7 @@ type CriterionType =
   | "mission"
   | "mission_count"
   | null;
-
+type StatusFilter = "All" | "Active" | "Inactive";
 type Badge = {
   id: string;
   name: string;
@@ -42,19 +83,33 @@ type BadgeForm = {
   image_url: string;
   requirement_description: string;
   is_active: boolean;
-  criterion_type: CriterionType;
+  criterion_type: string; // "manual" is saved as null
   criterion_species_id: string;
   criterion_mission_id: string;
   criterion_value: string;
 };
 
-type BadgeOwner = {
+type Owner = {
   user_id: string;
   display_name: string | null;
   earned_at: string;
   source: string | null;
   awarded_by: string | null;
 };
+type SpeciesOption = { id: string; common_name: string; is_published: boolean };
+type MissionOption = { id: string; title: string; is_active: boolean };
+type Visitor = { user_id: string; username: string };
+type PickedImage = { uri: string; mimeType?: string };
+type FormErrors = Partial<
+  Record<
+    | "name"
+    | "criterion_species_id"
+    | "criterion_mission_id"
+    | "criterion_value",
+    string
+  >
+>;
+type Sheet = { kind: "menu" | "grant" | "owners"; badge: Badge };
 
 const emptyForm: BadgeForm = {
   name: "",
@@ -68,597 +123,1230 @@ const emptyForm: BadgeForm = {
   criterion_value: "",
 };
 
-const criterionOptions: {
-  label: string;
-  value: CriterionType;
-}[] = [
+const CRITERIA = [
   { label: "Species", value: "species" },
   { label: "Species Count", value: "species_count" },
   { label: "Category Count", value: "category_count" },
   { label: "Mission", value: "mission" },
   { label: "Mission Count", value: "mission_count" },
-  { label: "Manual", value: null },
+  { label: "Manual", value: "manual" },
 ];
+const FILTER_CHIPS = [{ label: "All types", value: "all" }, ...CRITERIA];
+const COUNT_LABELS: Record<string, string> = {
+  species_count: "Required Different Species *",
+  category_count: "Required Different Categories *",
+  mission_count: "Required Different Missions *",
+};
+
+const getStoragePath = (url: string) => {
+  const marker = `/${BUCKET}/`;
+  const index = url.indexOf(marker);
+  if (index === -1) return null;
+  return decodeURIComponent(url.substring(index + marker.length).split("?")[0]);
+};
 
 export default function BadgeManagementScreen() {
   const [loading, setLoading] = useState(true);
   const [isStaff, setIsStaff] = useState(false);
   const [saving, setSaving] = useState(false);
-
+  const [refreshing, setRefreshing] = useState(false);
   const [badges, setBadges] = useState<Badge[]>([]);
-  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const [species, setSpecies] = useState<SpeciesOption[]>([]);
+  const [missions, setMissions] = useState<MissionOption[]>([]);
+  const [picker, setPicker] = useState<"species" | "mission" | null>(null);
+  const [pickerQuery, setPickerQuery] = useState("");
+
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
+  const [typeFilter, setTypeFilter] = useState("all");
+
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<BadgeForm>(emptyForm);
+  const [picked, setPicked] = useState<PickedImage | null>(null);
+  const [errors, setErrors] = useState<FormErrors>({});
+  const snapshot = useRef("");
+  const formScroll = useRef<ComponentRef<typeof ScrollView>>(null);
 
-  const [grantBadge, setGrantBadge] = useState<Badge | null>(null);
-  const [visitorId, setVisitorId] = useState("");
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [visitorQuery, setVisitorQuery] = useState("");
+  const [visitors, setVisitors] = useState<Visitor[]>([]);
+  const [visitor, setVisitor] = useState<Visitor | null>(null);
+  const [searching, setSearching] = useState(false);
   const [granting, setGranting] = useState(false);
-
-  const [selectedOwners, setSelectedOwners] = useState<Badge | null>(null);
-  const [owners, setOwners] = useState<BadgeOwner[]>([]);
+  const [owners, setOwners] = useState<Owner[]>([]);
   const [loadingOwners, setLoadingOwners] = useState(false);
+  const ownersRequest = useRef(0);
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
-    checkStaffAccess();
+    (async () => {
+      const { data, error } = await supabase.rpc("is_staff");
+      if (!error && data) {
+        setIsStaff(true);
+        await Promise.all([loadBadges(), loadOptions()]);
+      }
+      setLoading(false);
+    })();
   }, []);
 
-  const checkStaffAccess = async () => {
-    setLoading(true);
-
-    const { data: staff, error } = await supabase.rpc("is_staff");
-
-    if (error || !staff) {
-      setIsStaff(false);
-      setLoading(false);
+  // Search visitors by username, after the user pauses typing
+  useEffect(() => {
+    const query = visitorQuery.trim();
+    setVisitors([]);
+    if (query.length < 2 || visitor) {
+      setSearching(false);
       return;
     }
-
-    setIsStaff(true);
-    await loadBadges();
-    setLoading(false);
-  };
+    let stale = false;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      const { data, error } = await supabase.rpc("staff_search_visitors", {
+        p_query: query,
+      });
+      if (stale) return;
+      setSearching(false);
+      if (error) Alert.alert("Search failed", error.message);
+      else setVisitors((data ?? []) as Visitor[]);
+    }, 350);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [visitorQuery, visitor]);
 
   const loadBadges = async () => {
     const { data, error } = await supabase.rpc("staff_list_badges");
-
     if (error) {
       Alert.alert("Error", error.message);
       return;
     }
-
     setBadges((data ?? []) as Badge[]);
   };
 
-  const updateField = (
-    field: keyof BadgeForm,
-    value: string | boolean | CriterionType,
-  ) => {
-    setForm((previous) => ({
-      ...previous,
-      [field]: value,
-    }));
+  const loadOptions = async () => {
+    const [speciesResult, missionsResult] = await Promise.all([
+      supabase
+        .from("species")
+        .select("id, common_name, is_published")
+        .order("common_name"),
+      supabase.from("missions").select("id, title, is_active").order("title"),
+    ]);
+    const error = speciesResult.error ?? missionsResult.error;
+    if (error) {
+      Alert.alert("Error", error.message);
+      return;
+    }
+    setSpecies(speciesResult.data ?? []);
+    setMissions(missionsResult.data ?? []);
   };
 
-  const startNewBadge = () => {
+  const speciesName = (id: string | null) =>
+    species.find((item) => item.id === id)?.common_name ?? "Unknown species";
+  const missionName = (id: string | null) =>
+    missions.find((item) => item.id === id)?.title ?? "Unknown mission";
+
+  const requirementLabel = (b: Badge) => {
+    switch (b.criterion_type) {
+      case "species":
+        return speciesName(b.criterion_species_id);
+      case "species_count":
+        return `${b.criterion_value} different species`;
+      case "category_count":
+        return `${b.criterion_value} different categories`;
+      case "mission":
+        return missionName(b.criterion_mission_id);
+      case "mission_count":
+        return `${b.criterion_value} different missions`;
+      default:
+        return "Awarded by staff";
+    }
+  };
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([loadBadges(), loadOptions()]);
+    setRefreshing(false);
+  };
+
+  const updateField = (field: keyof BadgeForm, value: string | boolean) => {
+    setForm((previous) => ({ ...previous, [field]: value }));
+    setErrors((previous) => ({ ...previous, [field]: undefined }));
+  };
+
+  const takeSnapshot = (values: BadgeForm, image: PickedImage | null) =>
+    JSON.stringify([values, image?.uri ?? null]);
+
+  const openForm = (values: BadgeForm, id: string | null) => {
+    setEditingId(id);
+    setForm(values);
+    setPicked(null);
+    setErrors({});
+    snapshot.current = takeSnapshot(values, null);
+    setShowForm(true);
+  };
+
+  const startEditing = (c: Badge) =>
+    openForm(
+      {
+        name: c.name,
+        description: c.description ?? "",
+        image_url: c.image_url ?? "",
+        requirement_description: c.requirement_description ?? "",
+        is_active: c.is_active,
+        criterion_type: c.criterion_type ?? "manual",
+        criterion_species_id: c.criterion_species_id ?? "",
+        criterion_mission_id: c.criterion_mission_id ?? "",
+        criterion_value:
+          c.criterion_value !== null ? String(c.criterion_value) : "",
+      },
+      c.id,
+    );
+
+  const closeForm = () => {
+    setShowForm(false);
     setEditingId(null);
-    setForm(emptyForm);
-    setShowForm(true);
+    setPicked(null);
+    setErrors({});
   };
 
-  const startEditing = (badge: Badge) => {
-    setEditingId(badge.id);
+  const requestCloseForm = () => {
+    if (saving) return;
+    if (takeSnapshot(form, picked) === snapshot.current) {
+      closeForm();
+      return;
+    }
+    Alert.alert("Discard changes?", "Your changes have not been saved.", [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: closeForm },
+    ]);
+  };
 
-    setForm({
-      name: badge.name,
-      description: badge.description ?? "",
-      image_url: badge.image_url ?? "",
-      requirement_description: badge.requirement_description ?? "",
-      is_active: badge.is_active,
-      criterion_type: badge.criterion_type,
-      criterion_species_id: badge.criterion_species_id ?? "",
-      criterion_mission_id: badge.criterion_mission_id ?? "",
-      criterion_value:
-        badge.criterion_value !== null ? String(badge.criterion_value) : "",
+  const closeSheet = () => {
+    if (granting) return;
+    ownersRequest.current += 1;
+    setSheet(null);
+  };
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (picker) {
+          setPicker(null);
+          return true;
+        }
+        if (sheet) {
+          closeSheet();
+          return true;
+        }
+        if (showForm) {
+          requestCloseForm();
+          return true;
+        }
+        return false;
+      },
+    );
+    return () => subscription.remove();
+  });
+
+  const pickImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(
+        "Permission Required",
+        "Please allow gallery access to select an image.",
+      );
+      return;
+    }
+    // No crop editor, so transparency is not flattened
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      quality: 1,
     });
-
-    setShowForm(true);
+    if (!result.canceled && result.assets.length > 0) {
+      const { uri, mimeType } = result.assets[0];
+      setPicked({ uri, mimeType });
+    }
   };
 
-  const saveBadge = async () => {
+  const uploadImage = async (image: PickedImage, name: string) => {
+    const response = await fetch(image.uri);
+    const body = await response.arrayBuffer();
+    const extension =
+      image.uri.split(/[?#]/)[0].split(".").pop()?.toLowerCase() || "jpg";
+    const slug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "badge";
+    const path = `badges/${slug}-${Date.now()}.${extension}`;
+    const contentType =
+      image.mimeType ?? (extension === "png" ? "image/png" : "image/jpeg");
+
+    const { error } = await supabase.storage
+      .from(BUCKET)
+      .upload(path, body, { contentType, upsert: false });
+    if (error) throw error;
+
+    return {
+      path,
+      url: supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl,
+    };
+  };
+
+  const handleSave = async () => {
     const name = form.name.trim();
-
-    if (!name) {
-      Alert.alert("Missing information", "Badge name is required.");
-      return;
-    }
-
-    const needsSpecies = form.criterion_type === "species";
-    const needsMission = form.criterion_type === "mission";
-    const needsValue =
-      form.criterion_type === "species_count" ||
-      form.criterion_type === "category_count" ||
-      form.criterion_type === "mission_count";
-
-    if (needsSpecies && !form.criterion_species_id.trim()) {
-      Alert.alert("Missing species ID", "Enter the species ID.");
-      return;
-    }
-
-    if (needsMission && !form.criterion_mission_id.trim()) {
-      Alert.alert("Missing mission ID", "Enter the mission ID.");
-      return;
-    }
-
+    const type = form.criterion_type;
+    const needsSpecies = type === "species";
+    const needsMission = type === "mission";
+    const needsValue = type in COUNT_LABELS;
     const criterionValue = needsValue ? Number(form.criterion_value) : null;
 
+    const next: FormErrors = {};
+    if (!name) next.name = "Enter the badge name.";
+    if (needsSpecies && !form.criterion_species_id) {
+      next.criterion_species_id = "Choose a species.";
+    }
+    if (needsMission && !form.criterion_mission_id) {
+      next.criterion_mission_id = "Choose a mission.";
+    }
     if (
       needsValue &&
-      (form.criterion_value.trim() === "" ||
-        !Number.isInteger(criterionValue) ||
-        criterionValue === null ||
-        criterionValue <= 0)
+      !(Number.isInteger(criterionValue) && Number(criterionValue) > 0)
     ) {
-      Alert.alert(
-        "Invalid requirement",
-        "Enter a positive whole number for the badge requirement.",
-      );
+      next.criterion_value = "Enter a positive whole number.";
+    }
+    setErrors(next);
+
+    if (next.name) {
+      formScroll.current?.scrollTo({ y: 0, animated: true });
+      return;
+    }
+    if (Object.keys(next).length > 0) {
+      formScroll.current?.scrollToEnd({ animated: true });
       return;
     }
 
     setSaving(true);
+    const oldUrl = form.image_url || null;
+    let uploadedPath: string | null = null;
 
-    const { error } = await supabase.rpc("staff_save_badge", {
-      p_badge_id: editingId,
-      p_name: name,
-      p_description: form.description.trim() || null,
-      p_image_url: form.image_url.trim() || null,
-      p_requirement_description: form.requirement_description.trim() || null,
-      p_is_active: form.is_active,
-      p_criterion_type: form.criterion_type,
-      p_criterion_species_id: needsSpecies
-        ? form.criterion_species_id.trim()
-        : null,
-      p_criterion_category_id: null,
-      p_criterion_mission_id: needsMission
-        ? form.criterion_mission_id.trim()
-        : null,
-      p_criterion_value: criterionValue,
-    });
+    try {
+      let imageUrl = oldUrl;
+      if (picked) {
+        const uploaded = await uploadImage(picked, name);
+        uploadedPath = uploaded.path;
+        imageUrl = uploaded.url;
+      }
 
-    setSaving(false);
+      const { error } = await supabase.rpc("staff_save_badge", {
+        p_badge_id: editingId,
+        p_name: name,
+        p_description: form.description.trim() || null,
+        p_image_url: imageUrl,
+        p_requirement_description: form.requirement_description.trim() || null,
+        p_is_active: form.is_active,
+        p_criterion_type: type === "manual" ? null : type,
+        p_criterion_species_id: needsSpecies ? form.criterion_species_id : null,
+        p_criterion_category_id: null,
+        p_criterion_mission_id: needsMission ? form.criterion_mission_id : null,
+        p_criterion_value: criterionValue,
+      });
+      if (error) throw error;
 
-    if (error) {
-      Alert.alert("Save failed", error.message);
-      return;
+      // Delete the replaced image, unless another badge still uses it
+      const oldPath =
+        oldUrl && oldUrl !== imageUrl ? getStoragePath(oldUrl) : null;
+      const shared = badges.some(
+        (c) => c.id !== editingId && c.image_url === oldUrl,
+      );
+      if (oldPath && !shared) {
+        const { error: removeError } = await supabase.storage
+          .from(BUCKET)
+          .remove([oldPath]);
+        if (removeError)
+          console.warn("Old image not deleted:", removeError.message);
+      }
+
+      Alert.alert("Success", editingId ? "Badge updated." : "New badge added.");
+      closeForm();
+      await loadBadges();
+    } catch (error: any) {
+      if (uploadedPath) {
+        await supabase.storage.from(BUCKET).remove([uploadedPath]);
+      }
+      Alert.alert("Save failed", error?.message ?? "Could not save the badge.");
+    } finally {
+      setSaving(false);
     }
-
-    Alert.alert(
-      "Success",
-      editingId ? "Badge information updated." : "New badge added.",
-    );
-
-    setShowForm(false);
-    setEditingId(null);
-    setForm(emptyForm);
-
-    await loadBadges();
   };
 
-  const toggleActive = async (badge: Badge) => {
+  const toggleActive = async (c: Badge) => {
     const { error } = await supabase.rpc("staff_save_badge", {
-      p_badge_id: badge.id,
-      p_name: badge.name,
-      p_description: badge.description,
-      p_image_url: badge.image_url,
-      p_requirement_description: badge.requirement_description,
-      p_is_active: !badge.is_active,
-      p_criterion_type: badge.criterion_type,
-      p_criterion_species_id: badge.criterion_species_id,
-      p_criterion_category_id: badge.criterion_category_id,
-      p_criterion_mission_id: badge.criterion_mission_id,
-      p_criterion_value: badge.criterion_value,
+      p_badge_id: c.id,
+      p_name: c.name,
+      p_description: c.description,
+      p_image_url: c.image_url,
+      p_requirement_description: c.requirement_description,
+      p_is_active: !c.is_active,
+      p_criterion_type: c.criterion_type,
+      p_criterion_species_id: c.criterion_species_id,
+      p_criterion_category_id: c.criterion_category_id,
+      p_criterion_mission_id: c.criterion_mission_id,
+      p_criterion_value: c.criterion_value,
     });
-
     if (error) {
       Alert.alert("Update failed", error.message);
       return;
     }
-
     await loadBadges();
   };
 
-  const openGrantForm = (badge: Badge) => {
-    setGrantBadge(badge);
-    setVisitorId("");
+  const confirmToggle = (c: Badge) => {
+    const action = c.is_active ? "Deactivate" : "Activate";
+    setSheet(null);
+    Alert.alert(
+      `${action} badge?`,
+      `${c.name} will be ${c.is_active ? "inactive" : "active"}.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: action, onPress: () => toggleActive(c) },
+      ],
+    );
   };
 
-  const submitGrant = async () => {
-    if (!grantBadge) return;
+  const openGrant = (badge: Badge) => {
+    setVisitorQuery("");
+    setVisitor(null);
+    setSheet({ kind: "grant", badge });
+  };
 
-    const userId = visitorId.trim();
+  const openOwners = async (badge: Badge) => {
+    const request = ++ownersRequest.current;
+    setOwners([]);
+    setLoadingOwners(true);
+    setSheet({ kind: "owners", badge });
 
-    if (!userId) {
-      Alert.alert("Missing information", "Enter the visitor's user ID.");
-      return;
-    }
-
-    setGranting(true);
-
-    const { data, error } = await supabase.rpc("staff_grant_badge", {
-      p_user_id: userId,
-      p_badge_id: grantBadge.id,
+    const { data, error } = await supabase.rpc("staff_list_badge_owners", {
+      p_badge_id: badge.id,
     });
+    if (request !== ownersRequest.current) return;
+    setLoadingOwners(false);
+    if (error) Alert.alert("Unable to load owners", error.message);
+    else setOwners((data ?? []) as Owner[]);
+  };
 
+  const grant = async (c: Badge, target: Visitor) => {
+    setGranting(true);
+    const { data, error } = await supabase.rpc("staff_grant_badge", {
+      p_user_id: target.user_id,
+      p_badge_id: c.id,
+    });
     setGranting(false);
 
     if (error) {
       Alert.alert("Grant failed", error.message);
       return;
     }
-
     if (data === false) {
-      Alert.alert("Already owned", "This visitor already owns this badge.");
+      Alert.alert(
+        "Already owned",
+        `${target.username} already owns this badge.`,
+      );
       return;
     }
-
-    Alert.alert("Success", "Badge granted to visitor.");
-    setGrantBadge(null);
-    setVisitorId("");
-
+    Alert.alert("Success", `${c.name} granted to ${target.username}.`);
+    setSheet(null);
     await loadBadges();
   };
 
-  const openOwners = async (badge: Badge) => {
-    setSelectedOwners(badge);
-    setOwners([]);
-    setLoadingOwners(true);
-
-    const { data, error } = await supabase.rpc("staff_list_badge_owners", {
-      p_badge_id: badge.id,
-    });
-
-    setLoadingOwners(false);
-
-    if (error) {
-      Alert.alert("Unable to load owners", error.message);
-      return;
-    }
-
-    setOwners((data ?? []) as BadgeOwner[]);
+  const confirmGrant = (c: Badge) => {
+    if (!visitor) return;
+    Alert.alert("Grant badge?", `Give ${c.name} to ${visitor.username}?`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Grant", onPress: () => grant(c, visitor) },
+    ]);
   };
 
-  const getCriterionLabel = (badge: Badge) => {
-    if (!badge.criterion_type) return "Manual";
-
-    return badge.criterion_type.replace(/_/g, " ");
+  const openPicker = (kind: "species" | "mission") => {
+    Keyboard.dismiss();
+    setPickerQuery("");
+    setPicker(kind);
   };
 
-  const getRequirementLabel = (badge: Badge) => {
-    switch (badge.criterion_type) {
-      case "species":
-        return `Species ID: ${badge.criterion_species_id}`;
+  const pickerField =
+    picker === "mission" ? "criterion_mission_id" : "criterion_species_id";
+  const pickerOptions = (
+    picker === "mission"
+      ? missions.map((m) => ({
+          id: m.id,
+          name: m.title,
+          label: m.is_active ? m.title : `${m.title} (Inactive)`,
+        }))
+      : species.map((s) => ({
+          id: s.id,
+          name: s.common_name,
+          label: s.is_published
+            ? s.common_name
+            : `${s.common_name} (Unpublished)`,
+        }))
+  ).filter((o) =>
+    o.name.toLowerCase().includes(pickerQuery.trim().toLowerCase()),
+  );
 
-      case "species_count":
-        return `${badge.criterion_value} different species`;
-
-      case "category_count":
-        return `${badge.criterion_value} different categories`;
-
-      case "mission":
-        return `Mission ID: ${badge.criterion_mission_id}`;
-
-      case "mission_count":
-        return `${badge.criterion_value} different missions`;
-
-      default:
-        return "Manually awarded by staff";
-    }
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)");
   };
 
-  if (loading) {
+  const query = search.trim().toLowerCase();
+  const visible = badges.filter(
+    (c) =>
+      (statusFilter === "All" || c.is_active === (statusFilter === "Active")) &&
+      (typeFilter === "all" || (c.criterion_type ?? "manual") === typeFilter) &&
+      c.name.toLowerCase().includes(query),
+  );
+  const currentImage = picked?.uri || form.image_url;
+
+  if (loading || !isStaff) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#34857B" />
-        <Text style={styles.muted}>Checking staff access...</Text>
-      </View>
-    );
-  }
-
-  if (!isStaff) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.title}>Access Denied</Text>
-        <Text style={styles.muted}>
-          You do not have permission to access badge management.
-        </Text>
-      </View>
+      <SafeAreaView style={styles.safe}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <StatusBar style="dark" />
+        <Header title="Badge Management" onBack={goBack} />
+        <View style={styles.center}>
+          {loading ? (
+            <>
+              <ActivityIndicator size="large" color={C.teal} />
+              <Text style={styles.muted}>Checking staff access...</Text>
+            </>
+          ) : (
+            <>
+              <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
+              <Text style={styles.emptyTitle}>Access Denied</Text>
+              <Text style={styles.muted}>
+                You do not have permission to access badge management.
+              </Text>
+            </>
+          )}
+        </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.title}>Badge Management</Text>
-        <Text style={styles.muted}>
-          Create badges, configure achievement requirements and manage visitor
-          awards.
-        </Text>
+    <View style={styles.flex}>
+      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+        <Stack.Screen
+          options={{ headerShown: false, gestureEnabled: !showForm }}
+        />
+        <StatusBar style="dark" />
+        <View style={styles.screen}>
+          <Header title="Badge Management" onBack={goBack}>
+            <TouchableOpacity
+              style={styles.addButton}
+              onPress={() => openForm(emptyForm, null)}
+              accessibilityRole="button"
+              accessibilityLabel="Add new badge"
+            >
+              <Ionicons name="add" size={18} color={C.white} />
+              <Text style={styles.buttonText}>Add</Text>
+            </TouchableOpacity>
+          </Header>
 
-        <TouchableOpacity style={styles.primaryButton} onPress={startNewBadge}>
-          <Text style={styles.buttonText}>+ Add New Badge</Text>
-        </TouchableOpacity>
-
-        {showForm && (
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>
-              {editingId ? "Edit Badge" : "Add Badge"}
-            </Text>
-
-            <Field
-              label="Badge Name *"
-              value={form.name}
-              onChange={(v) => updateField("name", v)}
+          <View style={styles.toolbar}>
+            <View style={styles.searchBox}>
+              <Ionicons name="search-outline" size={19} color={C.muted} />
+              <TextInput
+                style={styles.searchInput}
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search badge name"
+                placeholderTextColor={C.muted}
+                autoCorrect={false}
+                autoCapitalize="none"
+                returnKeyType="search"
+              />
+              {search.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => setSearch("")}
+                  hitSlop={12}
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons name="close-circle" size={19} color={C.muted} />
+                </TouchableOpacity>
+              )}
+            </View>
+            <Segmented
+              options={["All", "Active", "Inactive"] as StatusFilter[]}
+              selected={statusFilter}
+              onSelect={setStatusFilter}
             />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Chips
+                options={FILTER_CHIPS}
+                selected={typeFilter}
+                onSelect={setTypeFilter}
+                wrap={false}
+              />
+            </ScrollView>
+          </View>
 
-            <Field
-              label="Description"
-              value={form.description}
-              onChange={(v) => updateField("description", v)}
-              multiline
-            />
+          <FlatList
+            data={visible}
+            keyExtractor={(c) => c.id}
+            contentContainerStyle={[
+              styles.list,
+              { paddingBottom: insets.bottom + 24 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                tintColor={C.teal}
+                colors={[C.teal]}
+              />
+            }
+            ListEmptyComponent={
+              <View style={styles.empty}>
+                <Ionicons name="ribbon-outline" size={40} color={C.muted} />
+                <Text style={styles.emptyTitle}>
+                  {badges.length === 0 ? "No badges yet" : "No matches"}
+                </Text>
+                <Text style={styles.muted}>
+                  {badges.length === 0
+                    ? "Tap Add to create the first record."
+                    : "Try another name or filter."}
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                style={styles.card}
+                onPress={() => startEditing(item)}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${item.name}`}
+              >
+                {item.image_url ? (
+                  <Image
+                    source={{ uri: item.image_url }}
+                    style={styles.thumbnail}
+                    resizeMode="contain"
+                  />
+                ) : (
+                  <View style={[styles.thumbnail, styles.thumbnailEmpty]}>
+                    <Ionicons name="image-outline" size={24} color={C.muted} />
+                  </View>
+                )}
+                <View style={styles.flex}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.subtitle} numberOfLines={1}>
+                    {requirementLabel(item)}
+                  </Text>
+                  <View style={styles.metaRow}>
+                    <View
+                      style={[
+                        styles.badge,
+                        item.is_active && styles.badgeActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.badgeText,
+                          item.is_active && styles.badgeTextActive,
+                        ]}
+                      >
+                        {item.is_active ? "Active" : "Inactive"}
+                      </Text>
+                    </View>
+                    <Text style={styles.meta} numberOfLines={1}>
+                      {
+                        CRITERIA.find(
+                          (o) => o.value === (item.criterion_type ?? "manual"),
+                        )?.label
+                      }
+                      , {item.ownership_count} owner(s)
+                    </Text>
+                  </View>
+                </View>
+                <TouchableOpacity
+                  style={styles.iconButton}
+                  onPress={() => setSheet({ kind: "menu", badge: item })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`More actions for ${item.name}`}
+                >
+                  <Ionicons
+                    name="ellipsis-horizontal"
+                    size={22}
+                    color={C.textSoft}
+                  />
+                </TouchableOpacity>
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      </SafeAreaView>
 
-            <Field
-              label="Image URL"
-              value={form.image_url}
-              onChange={(v) => updateField("image_url", v)}
-            />
+      {showForm && (
+        <SafeAreaView
+          style={styles.overlayFill}
+          edges={["top", "left", "right"]}
+        >
+          <Header
+            title={editingId ? "Edit Badge" : "Add Badge"}
+            onBack={requestCloseForm}
+            icon="close"
+          />
+          <KeyboardAvoidingView
+            style={styles.screen}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+          >
+            <ScrollView
+              ref={formScroll}
+              contentContainerStyle={styles.formContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Section title="Basics">
+                <Field
+                  label="Badge Name *"
+                  value={form.name}
+                  onChange={(v) => updateField("name", v)}
+                  error={errors.name}
+                />
+                <Field
+                  label="Description"
+                  value={form.description}
+                  onChange={(v) => updateField("description", v)}
+                  multiline
+                />
+                <Field
+                  label="Requirement Description"
+                  value={form.requirement_description}
+                  onChange={(v) => updateField("requirement_description", v)}
+                  multiline
+                />
+              </Section>
 
-            <Field
-              label="Requirement Description"
-              value={form.requirement_description}
-              onChange={(v) => updateField("requirement_description", v)}
-              multiline
-            />
+              <Section title="Image">
+                {currentImage ? (
+                  <Image
+                    source={{ uri: currentImage }}
+                    style={styles.preview}
+                    resizeMode="contain"
+                  />
+                ) : null}
+                <TouchableOpacity
+                  style={styles.outlineButton}
+                  onPress={pickImage}
+                >
+                  <Ionicons name="image-outline" size={18} color={C.teal} />
+                  <Text style={styles.outlineButtonText}>
+                    {currentImage ? "Change Image" : "Select Image"}
+                  </Text>
+                </TouchableOpacity>
+                {currentImage ? (
+                  <TouchableOpacity
+                    style={styles.removeButton}
+                    onPress={() => {
+                      setPicked(null);
+                      updateField("image_url", "");
+                    }}
+                  >
+                    <Ionicons name="trash-outline" size={17} color={C.red} />
+                    <Text style={styles.removeText}>Remove Image</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </Section>
 
-            <Text style={styles.label}>Unlock Criterion *</Text>
-            <View style={styles.optionGrid}>
-              {criterionOptions.map((option) => (
-                <OptionButton
-                  key={option.label}
-                  label={option.label}
-                  selected={form.criterion_type === option.value}
-                  onPress={() => {
-                    updateField("criterion_type", option.value);
-                    updateField("criterion_species_id", "");
-                    updateField("criterion_mission_id", "");
-                    updateField("criterion_value", "");
+              <Section title="Unlock Criterion">
+                <Chips
+                  options={CRITERIA}
+                  selected={form.criterion_type}
+                  onSelect={(type) => {
+                    if (type === form.criterion_type) return;
+                    setForm((previous) => ({
+                      ...previous,
+                      criterion_type: type,
+                      criterion_species_id: "",
+                      criterion_mission_id: "",
+                      criterion_value: "",
+                    }));
+                    setErrors((previous) => ({ name: previous.name }));
                   }}
                 />
-              ))}
-            </View>
+                {form.criterion_type === "species" && (
+                  <SelectField
+                    label="Species *"
+                    value={
+                      form.criterion_species_id &&
+                      speciesName(form.criterion_species_id)
+                    }
+                    onPress={() => openPicker("species")}
+                    error={errors.criterion_species_id}
+                  />
+                )}
+                {form.criterion_type === "mission" && (
+                  <SelectField
+                    label="Mission *"
+                    value={
+                      form.criterion_mission_id &&
+                      missionName(form.criterion_mission_id)
+                    }
+                    onPress={() => openPicker("mission")}
+                    error={errors.criterion_mission_id}
+                  />
+                )}
+                {form.criterion_type in COUNT_LABELS && (
+                  <Field
+                    label={COUNT_LABELS[form.criterion_type]}
+                    value={form.criterion_value}
+                    onChange={(v) => updateField("criterion_value", v)}
+                    error={errors.criterion_value}
+                    numeric
+                  />
+                )}
+                {form.criterion_type === "manual" && (
+                  <Text style={styles.muted}>
+                    Not awarded automatically. Staff grant it manually.
+                  </Text>
+                )}
+              </Section>
 
-            {form.criterion_type === "species" && (
-              <Field
-                label="Species ID *"
-                value={form.criterion_species_id}
-                onChange={(v) => updateField("criterion_species_id", v)}
-              />
-            )}
+              <Section title="Visibility">
+                <View style={styles.row}>
+                  <View style={styles.flex}>
+                    <Text style={styles.label}>Active Badge</Text>
+                    <Text style={styles.muted}>
+                      Turn off to mark this badge inactive.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={form.is_active}
+                    onValueChange={(v) => updateField("is_active", v)}
+                    trackColor={{ true: C.teal }}
+                  />
+                </View>
+              </Section>
+            </ScrollView>
 
-            {form.criterion_type === "mission" && (
-              <Field
-                label="Mission ID *"
-                value={form.criterion_mission_id}
-                onChange={(v) => updateField("criterion_mission_id", v)}
-              />
-            )}
-
-            {(form.criterion_type === "species_count" ||
-              form.criterion_type === "category_count" ||
-              form.criterion_type === "mission_count") && (
-              <Field
-                label={
-                  form.criterion_type === "species_count"
-                    ? "Required Different Species *"
-                    : form.criterion_type === "category_count"
-                      ? "Required Different Categories *"
-                      : "Required Different Missions *"
-                }
-                value={form.criterion_value}
-                onChange={(v) => updateField("criterion_value", v)}
-                keyboardType="numeric"
-              />
-            )}
-
-            {form.criterion_type === null && (
-              <Text style={styles.helper}>
-                This badge will not be awarded automatically. Staff must grant
-                it manually to visitors.
-              </Text>
-            )}
-
-            <View style={styles.switchRow}>
-              <Text style={styles.label}>Active Badge</Text>
-              <Switch
-                value={form.is_active}
-                onValueChange={(v) => updateField("is_active", v)}
-                trackColor={{ true: "#34857B" }}
-              />
-            </View>
-
-            <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={saveBadge}
-              disabled={saving}
+            <View
+              style={[
+                styles.footer,
+                { paddingBottom: Math.max(insets.bottom, 14) },
+              ]}
             >
-              <Text style={styles.buttonText}>
-                {saving ? "Saving..." : "Save Badge"}
-              </Text>
-            </TouchableOpacity>
+              {Object.values(errors).some(Boolean) && (
+                <Text style={styles.footerError}>
+                  Fix the highlighted fields.
+                </Text>
+              )}
+              <View style={styles.footerButtons}>
+                <TouchableOpacity
+                  style={styles.secondary}
+                  onPress={requestCloseForm}
+                  disabled={saving}
+                >
+                  <Text style={styles.secondaryText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.primary,
+                    styles.flex,
+                    saving && styles.disabled,
+                  ]}
+                  onPress={handleSave}
+                  disabled={saving}
+                >
+                  <Text style={styles.buttonText}>
+                    {saving ? "Saving..." : "Save Badge"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      )}
 
-            <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => {
-                setShowForm(false);
-                setEditingId(null);
-                setForm(emptyForm);
-              }}
-            >
-              <Text style={styles.cancelText}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {grantBadge && (
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>Grant Badge</Text>
-            <Text style={styles.muted}>Granting: {grantBadge.name}</Text>
-
-            <Field
-              label="Visitor User ID *"
-              value={visitorId}
-              onChange={setVisitorId}
+      {picker && (
+        <KeyboardAvoidingView
+          style={[styles.overlayFill, styles.dim]}
+          behavior="padding"
+        >
+          <Pressable
+            style={styles.flex}
+            onPress={() => setPicker(null)}
+            accessibilityLabel="Close"
+          />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <Text style={styles.sheetTitle}>Select {picker}</Text>
+            <TextInput
+              style={styles.input}
+              value={pickerQuery}
+              onChangeText={setPickerQuery}
+              placeholder={`Search ${picker}`}
+              placeholderTextColor={C.muted}
+              autoCorrect={false}
             />
-
+            <FlatList
+              style={styles.results}
+              data={pickerOptions}
+              keyExtractor={(o) => o.id}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                <Text style={styles.muted}>No matches found.</Text>
+              }
+              renderItem={({ item }) => (
+                <MenuItem
+                  icon={
+                    item.id === form[pickerField]
+                      ? "checkmark-circle"
+                      : "ellipse-outline"
+                  }
+                  label={item.label}
+                  onPress={() => {
+                    updateField(pickerField, item.id);
+                    setPicker(null);
+                  }}
+                />
+              )}
+            />
             <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={submitGrant}
-              disabled={granting}
+              style={[styles.secondary, styles.spaced]}
+              onPress={() => setPicker(null)}
             >
-              <Text style={styles.buttonText}>
-                {granting ? "Granting..." : "Confirm Grant"}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => {
-                setGrantBadge(null);
-                setVisitorId("");
-              }}
-            >
-              <Text style={styles.cancelText}>Cancel</Text>
+              <Text style={styles.secondaryText}>Close</Text>
             </TouchableOpacity>
           </View>
-        )}
+        </KeyboardAvoidingView>
+      )}
 
-        {selectedOwners && (
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>
-              Owners: {selectedOwners.name}
+      {sheet && (
+        <KeyboardAvoidingView
+          style={[styles.overlayFill, styles.dim]}
+          behavior="padding"
+        >
+          <Pressable
+            style={styles.flex}
+            onPress={closeSheet}
+            accessibilityLabel="Close"
+          />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <Text style={styles.sheetTitle} numberOfLines={1}>
+              {sheet.kind === "grant"
+                ? "Grant "
+                : sheet.kind === "owners"
+                  ? "Owners of "
+                  : ""}
+              {sheet.badge.name}
             </Text>
 
-            {loadingOwners ? (
-              <ActivityIndicator color="#34857B" />
-            ) : owners.length === 0 ? (
-              <Text style={styles.muted}>No visitors own this badge yet.</Text>
-            ) : (
-              owners.map((owner) => (
-                <View key={owner.user_id} style={styles.ownerCard}>
-                  <Text style={styles.recordName}>
-                    {owner.display_name || "Unnamed Visitor"}
-                  </Text>
-                  <Text style={styles.detail}>User ID: {owner.user_id}</Text>
-                  <Text style={styles.detail}>
-                    Source: {owner.source || "Unknown"}
-                  </Text>
-                  <Text style={styles.detail}>
-                    Awarded by: {owner.awarded_by || "Automatic"}
-                  </Text>
-                  <Text style={styles.detail}>
-                    Earned: {new Date(owner.earned_at).toLocaleDateString()}
-                  </Text>
-                </View>
-              ))
+            {sheet.kind === "menu" && (
+              <>
+                <MenuItem
+                  icon="create-outline"
+                  label="Edit details"
+                  onPress={() => {
+                    setSheet(null);
+                    startEditing(sheet.badge);
+                  }}
+                />
+                <MenuItem
+                  icon="gift-outline"
+                  label="Grant to visitor"
+                  onPress={() => openGrant(sheet.badge)}
+                />
+                <MenuItem
+                  icon="people-outline"
+                  label="View owners"
+                  onPress={() => openOwners(sheet.badge)}
+                />
+                <MenuItem
+                  icon={
+                    sheet.badge.is_active
+                      ? "pause-circle-outline"
+                      : "play-circle-outline"
+                  }
+                  label={sheet.badge.is_active ? "Deactivate" : "Activate"}
+                  destructive={sheet.badge.is_active}
+                  onPress={() => confirmToggle(sheet.badge)}
+                />
+              </>
             )}
 
+            {sheet.kind === "grant" && (
+              <>
+                <TextInput
+                  style={styles.input}
+                  value={visitor ? visitor.username : visitorQuery}
+                  onChangeText={(v) => {
+                    setVisitor(null);
+                    setVisitorQuery(v);
+                  }}
+                  placeholder="Search by username"
+                  placeholderTextColor={C.muted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                {!visitor && (
+                  <ScrollView
+                    style={styles.results}
+                    keyboardShouldPersistTaps="handled"
+                  >
+                    {searching ? (
+                      <ActivityIndicator color={C.teal} />
+                    ) : visitors.length === 0 ? (
+                      <Text style={styles.muted}>
+                        {visitorQuery.trim().length < 2
+                          ? "Type at least 2 characters."
+                          : "No visitors found."}
+                      </Text>
+                    ) : (
+                      visitors.map((v) => (
+                        <MenuItem
+                          key={v.user_id}
+                          icon="person-outline"
+                          label={v.username}
+                          onPress={() => setVisitor(v)}
+                        />
+                      ))
+                    )}
+                  </ScrollView>
+                )}
+                <TouchableOpacity
+                  style={[
+                    styles.primary,
+                    styles.spaced,
+                    (!visitor || granting) && styles.disabled,
+                  ]}
+                  onPress={() => confirmGrant(sheet.badge)}
+                  disabled={!visitor || granting}
+                >
+                  <Text style={styles.buttonText}>
+                    {granting ? "Granting..." : "Grant Badge"}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
+
+            {sheet.kind === "owners" &&
+              (loadingOwners ? (
+                <ActivityIndicator color={C.teal} />
+              ) : (
+                <FlatList
+                  style={styles.results}
+                  data={owners}
+                  keyExtractor={(o) => o.user_id}
+                  ListEmptyComponent={
+                    <Text style={styles.muted}>
+                      No visitors own this badge yet.
+                    </Text>
+                  }
+                  renderItem={({ item }) => (
+                    <View style={styles.owner}>
+                      <Text style={styles.name}>
+                        {item.display_name || "Unnamed Visitor"}
+                      </Text>
+                      <Text style={styles.muted}>
+                        Source: {item.source || "Unknown"}
+                        {"\n"}
+                        Awarded by: {item.awarded_by || "Automatic"}
+                        {"\n"}
+                        Earned: {new Date(item.earned_at).toLocaleDateString()}
+                      </Text>
+                    </View>
+                  )}
+                />
+              ))}
+
             <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => {
-                setSelectedOwners(null);
-                setOwners([]);
-              }}
+              style={[styles.secondary, styles.spaced]}
+              onPress={closeSheet}
             >
-              <Text style={styles.cancelText}>Close</Text>
+              <Text style={styles.secondaryText}>Close</Text>
             </TouchableOpacity>
           </View>
-        )}
+        </KeyboardAvoidingView>
+      )}
+    </View>
+  );
+}
 
-        <Text style={styles.sectionTitle}>Badge Records ({badges.length})</Text>
+function Header({
+  title,
+  onBack,
+  icon = "chevron-back",
+  children,
+}: {
+  title: string;
+  onBack: () => void;
+  icon?: "chevron-back" | "close";
+  children?: ReactNode;
+}) {
+  return (
+    <View style={styles.header}>
+      <TouchableOpacity
+        style={styles.iconButton}
+        onPress={onBack}
+        accessibilityRole="button"
+        accessibilityLabel={icon === "close" ? "Close" : "Go back"}
+      >
+        <Ionicons name={icon} size={24} color={C.text} />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle} numberOfLines={1}>
+        {title}
+      </Text>
+      {children}
+    </View>
+  );
+}
 
-        {badges.map((badge) => (
-          <View key={badge.id} style={styles.badgeCard}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.recordName}>{badge.name}</Text>
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
 
-              <Text style={styles.muted}>
-                {badge.description || "No description"}
-              </Text>
+function Segmented<T extends string>({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: T[];
+  selected: T;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    <View style={styles.segmented}>
+      {options.map((option) => {
+        const active = option === selected;
+        return (
+          <TouchableOpacity
+            key={option}
+            style={[styles.segment, active && styles.segmentActive]}
+            onPress={() => onSelect(option)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            <Text
+              style={[styles.segmentText, active && styles.segmentTextActive]}
+            >
+              {option}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
 
-              <Text style={styles.detail}>
-                Criterion: {getCriterionLabel(badge)}
-              </Text>
+function Chips({
+  options,
+  selected,
+  onSelect,
+  wrap = true,
+}: {
+  options: { label: string; value: string }[];
+  selected: string;
+  onSelect: (value: string) => void;
+  wrap?: boolean;
+}) {
+  return (
+    <View
+      style={[styles.chipRow, !wrap && { flexWrap: "nowrap", marginBottom: 0 }]}
+    >
+      {options.map((option) => {
+        const active = option.value === selected;
+        return (
+          <TouchableOpacity
+            key={option.value}
+            style={[styles.chip, active && styles.chipSelected]}
+            onPress={() => onSelect(option.value)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            <Text style={[styles.chipText, active && styles.chipTextSelected]}>
+              {option.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
 
-              <Text style={styles.detail}>
-                Requirement: {getRequirementLabel(badge)}
-              </Text>
+function SelectField({
+  label,
+  value,
+  onPress,
+  error,
+}: {
+  label: string;
+  value: string;
+  onPress: () => void;
+  error?: string;
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TouchableOpacity
+        style={[styles.input, styles.row, error ? styles.inputError : null]}
+        onPress={onPress}
+        accessibilityRole="button"
+      >
+        <Text style={[styles.flex, { color: value ? C.text : C.muted }]}>
+          {value || "Select"}
+        </Text>
+        <Ionicons name="chevron-down" size={18} color={C.teal} />
+      </TouchableOpacity>
+      {error && <Text style={styles.errorText}>{error}</Text>}
+    </View>
+  );
+}
 
-              <Text style={styles.detail}>
-                Owned by: {badge.ownership_count} visitor(s)
-              </Text>
-
-              <Text
-                style={[
-                  styles.status,
-                  !badge.is_active && styles.inactiveStatus,
-                ]}
-              >
-                {badge.is_active ? "Active" : "Inactive"}
-              </Text>
-            </View>
-
-            <View style={styles.actions}>
-              <TouchableOpacity
-                style={styles.editButton}
-                onPress={() => startEditing(badge)}
-              >
-                <Text style={styles.buttonText}>Edit</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={() => toggleActive(badge)}
-              >
-                <Text style={styles.cancelText}>
-                  {badge.is_active ? "Deactivate" : "Activate"}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.editButton}
-                onPress={() => openGrantForm(badge)}
-              >
-                <Text style={styles.buttonText}>Grant</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={() => openOwners(badge)}
-              >
-                <Text style={styles.cancelText}>Owners</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))}
-
-        {badges.length === 0 && (
-          <Text style={styles.muted}>No badge records found.</Text>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+function MenuItem({
+  icon,
+  label,
+  destructive = false,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  destructive?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={styles.menuItem}
+      onPress={onPress}
+      accessibilityRole="button"
+    >
+      <Ionicons name={icon} size={22} color={destructive ? C.red : C.teal} />
+      <Text style={[styles.menuItemText, destructive && { color: C.red }]}>
+        {label}
+      </Text>
+    </TouchableOpacity>
   );
 }
 
@@ -667,216 +1355,287 @@ function Field({
   value,
   onChange,
   multiline = false,
-  keyboardType = "default",
+  numeric = false,
+  error,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   multiline?: boolean;
-  keyboardType?: "default" | "numeric";
+  numeric?: boolean;
+  error?: string;
 }) {
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
-        style={[styles.input, multiline && styles.multiline]}
+        style={[
+          styles.input,
+          multiline && styles.multiline,
+          error ? styles.inputError : null,
+        ]}
         value={value}
         onChangeText={onChange}
         multiline={multiline}
-        keyboardType={keyboardType}
+        keyboardType={numeric ? "numeric" : "default"}
         textAlignVertical={multiline ? "top" : "center"}
         placeholder={`Enter ${label.replace(" *", "").toLowerCase()}`}
-        autoCapitalize="none"
+        placeholderTextColor={C.muted}
       />
+      {error && <Text style={styles.errorText}>{error}</Text>}
     </View>
   );
 }
 
-function OptionButton({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <TouchableOpacity
-      style={[styles.optionButton, selected && styles.selectedOption]}
-      onPress={onPress}
-    >
-      <Text style={[styles.optionText, selected && styles.selectedOptionText]}>
-        {label}
-      </Text>
-    </TouchableOpacity>
-  );
-}
-
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F5F7F8",
-  },
-  content: {
-    padding: 20,
-    paddingBottom: 40,
-  },
+  safe: { flex: 1, backgroundColor: C.white },
+  screen: { flex: 1, backgroundColor: C.bg },
+  flex: { flex: 1 },
   center: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
+    gap: 10,
     padding: 25,
-    backgroundColor: "#F5F7F8",
+    backgroundColor: C.bg,
   },
-  title: {
-    fontSize: 26,
-    fontWeight: "900",
-    color: "#1C2B23",
-    marginBottom: 6,
+  muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
+
+  header: {
+    height: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    backgroundColor: C.white,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 18,
+    fontWeight: "800",
+    color: C.text,
+    marginLeft: 4,
+  },
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addButton: {
+    height: 38,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 14,
+    marginRight: 8,
+    borderRadius: 9,
+    backgroundColor: C.teal,
+  },
+  buttonText: { color: C.white, fontWeight: "800" },
+
+  toolbar: { padding: 16, paddingBottom: 8, gap: 10 },
+  searchBox: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingHorizontal: 13,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 10,
+  },
+  searchInput: { flex: 1, fontSize: 14, color: C.text, paddingVertical: 0 },
+  segmented: {
+    flexDirection: "row",
+    padding: 3,
+    borderRadius: 10,
+    backgroundColor: C.border,
+  },
+  segment: {
+    flex: 1,
+    height: 34,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segmentActive: { backgroundColor: C.white },
+  segmentText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  segmentTextActive: { color: C.teal, fontWeight: "800" },
+
+  list: { padding: 16, paddingTop: 8 },
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 12,
+    paddingRight: 4,
+    marginBottom: 10,
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  thumbnail: {
+    width: 64,
+    height: 64,
+    borderRadius: 10,
+    backgroundColor: C.chip,
+  },
+  thumbnailEmpty: { alignItems: "center", justifyContent: "center" },
+  name: { fontSize: 15, fontWeight: "800", color: C.text },
+  subtitle: { fontSize: 12, color: C.muted, marginTop: 2 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 7 },
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: C.amberPale,
+  },
+  badgeActive: { backgroundColor: C.greenPale },
+  badgeText: { fontSize: 10, fontWeight: "800", color: C.amber },
+  badgeTextActive: { color: C.green },
+  meta: { flexShrink: 1, fontSize: 11, color: C.textSoft },
+  empty: { alignItems: "center", paddingTop: 60, gap: 6 },
+  emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
+
+  overlayFill: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: C.white,
+  },
+  dim: { backgroundColor: C.overlay },
+  formContent: { padding: 16, paddingBottom: 30 },
+  section: {
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+    padding: 16,
+    marginBottom: 14,
   },
   sectionTitle: {
-    fontSize: 19,
+    fontSize: 16,
     fontWeight: "800",
-    color: "#1C2B23",
-    marginTop: 24,
+    color: C.text,
     marginBottom: 14,
   },
-  muted: {
-    color: "#8E9A94",
-    fontSize: 13,
-    lineHeight: 20,
-  },
-  primaryButton: {
-    backgroundColor: "#34857B",
-    padding: 15,
-    borderRadius: 12,
-    alignItems: "center",
-    marginTop: 20,
-  },
-  buttonText: {
-    color: "#FFFFFF",
-    fontWeight: "800",
-  },
-  formCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-    marginTop: 20,
-  },
-  field: {
-    marginBottom: 14,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#1C2B23",
-    marginBottom: 7,
-  },
+  field: { marginBottom: 14 },
+  label: { fontSize: 13, fontWeight: "700", color: C.text, marginBottom: 7 },
   input: {
     borderWidth: 1,
-    borderColor: "#E5EAE8",
-    backgroundColor: "#FFFFFF",
+    borderColor: C.border,
+    backgroundColor: C.white,
     borderRadius: 10,
     padding: 12,
     fontSize: 14,
-    color: "#1C2B23",
+    color: C.text,
   },
-  multiline: {
-    height: 90,
-  },
-  switchRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginVertical: 12,
-  },
-  badgeCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 14,
-    padding: 15,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: "#E5EAE8",
-    gap: 12,
-  },
-  recordName: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#1C2B23",
-    marginBottom: 5,
-  },
-  detail: {
-    fontSize: 13,
-    color: "#52635B",
-    marginTop: 5,
-  },
-  status: {
-    fontSize: 12,
-    color: "#34857B",
-    fontWeight: "700",
-    marginTop: 7,
-  },
-  inactiveStatus: {
-    color: "#B7791F",
-  },
-  actions: {
-    flexDirection: "row",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  editButton: {
-    backgroundColor: "#34857B",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-  },
-  cancelButton: {
-    backgroundColor: "#E9F1F0",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-    alignItems: "center",
-  },
-  cancelText: {
-    color: "#34857B",
-    fontWeight: "800",
-  },
-  optionGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 16,
-  },
-  optionButton: {
-    borderWidth: 1,
-    borderColor: "#DCE5E1",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 9,
+  inputError: { borderColor: C.red, backgroundColor: C.redPale },
+  errorText: { color: C.red, fontSize: 12, marginTop: 5 },
+  multiline: { height: 110 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  chip: {
+    minHeight: 38,
+    justifyContent: "center",
     paddingHorizontal: 13,
-    paddingVertical: 10,
+    borderRadius: 19,
+    backgroundColor: C.chip,
+    borderWidth: 1,
+    borderColor: C.border,
   },
-  selectedOption: {
-    backgroundColor: "#34857B",
-    borderColor: "#34857B",
+  chipSelected: { backgroundColor: C.teal, borderColor: C.teal },
+  chipText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  chipTextSelected: { color: C.white },
+  preview: {
+    width: "100%",
+    aspectRatio: 1,
+    borderRadius: 10,
+    marginBottom: 10,
+    backgroundColor: C.chip,
   },
-  optionText: {
-    color: "#52635B",
-    fontSize: 12,
-    fontWeight: "700",
+  outlineButton: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: C.teal,
   },
-  selectedOptionText: {
-    color: "#FFFFFF",
+  outlineButtonText: { color: C.teal, fontWeight: "800" },
+  removeButton: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 8,
   },
-  helper: {
-    color: "#8E9A94",
-    fontSize: 12,
-    lineHeight: 18,
-    marginBottom: 12,
+  removeText: { color: C.red, fontWeight: "800" },
+  row: { flexDirection: "row", alignItems: "center", gap: 12 },
+
+  footer: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    backgroundColor: C.white,
+    borderTopWidth: 1,
+    borderTopColor: C.border,
   },
-  ownerCard: {
+  footerError: { color: C.red, fontSize: 12, marginBottom: 8 },
+  footerButtons: { flexDirection: "row", gap: 10 },
+  primary: {
+    height: 48,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    backgroundColor: C.teal,
+  },
+  secondary: {
+    height: 48,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    backgroundColor: C.pale,
+  },
+  secondaryText: { color: C.teal, fontWeight: "800" },
+  disabled: { opacity: 0.5 },
+  spaced: { marginTop: 14 },
+
+  sheet: {
+    maxHeight: "80%",
+    backgroundColor: C.white,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    padding: 18,
+  },
+  sheetTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: C.text,
+    marginBottom: 8,
+  },
+  menuItem: {
+    height: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  menuItemText: { flex: 1, fontSize: 14, fontWeight: "700", color: C.text },
+  results: { flexGrow: 0, flexShrink: 1, maxHeight: 260, marginTop: 8 },
+  owner: {
     padding: 12,
-    backgroundColor: "#F5F7F8",
+    backgroundColor: C.bg,
     borderRadius: 10,
     marginBottom: 10,
   },

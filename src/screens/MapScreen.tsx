@@ -13,11 +13,12 @@ import {
   useCurrentPosition,
   type CameraRef,
 } from "@maplibre/maplibre-react-native";
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { setStatusBarStyle } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Keyboard,
   Pressable,
@@ -73,15 +74,10 @@ function getPublishedSpecies(location: MapLocation): MapSpecies[] {
 }
 
 function getAnimalName(location: MapLocation) {
-  if (location.location_type !== "animal_exhibit") {
-    return location.name;
-  }
+  if (location.location_type !== "animal_exhibit") return location.name;
 
-  return (
-    getPublishedSpecies(location)
-      .map((species) => species.common_name)
-      .join(", ") || location.name
-  );
+  const species = getPublishedSpecies(location);
+  return species.length === 1 ? species[0].common_name : location.name;
 }
 
 function getMarkerIcon(
@@ -129,6 +125,12 @@ export default function MapScreen() {
   >(null);
 
   const [locationStatus, setLocationStatus] = useState("");
+  const { locate, request } = useLocalSearchParams<{
+    locate?: string;
+    request?: string;
+  }>();
+  const [mapReady, setMapReady] = useState(false);
+  const handledRequest = useRef("");
 
   const currentPosition = useCurrentPosition({
     enabled: hasLocationPermission === true,
@@ -365,6 +367,13 @@ export default function MapScreen() {
     }
   };
 
+  const stopNavigation = () => {
+    setIsNavigating(false);
+    setNavigationDestination(null);
+    setWalkingRoute(null);
+    setRouteMessage("");
+  };
+
   // Recalculate only for the active navigation destination.
   // Changing the information card does not change this destination.
   useEffect(() => {
@@ -417,6 +426,32 @@ export default function MapScreen() {
     hasLocationPermission,
   ]);
 
+  useEffect(() => {
+    if (!locate || !request || !mapReady || loading || errorMessage) return;
+    if (handledRequest.current === request) return;
+    handledRequest.current = request;
+
+    const target = locations.find((location) =>
+      getPublishedSpecies(location).some((species) => species.id === locate),
+    );
+
+    if (!target) {
+      Alert.alert("Not on the map yet", "This exhibit hasn't been added.");
+      return;
+    }
+
+    setSearchQuery("");
+    setSelectedLocation(target);
+    setNavigationDestination({ ...target }); // new object recalculates the route
+    setIsNavigating(true);
+
+    cameraRef.current?.easeTo({
+      center: [Number(target.longitude), Number(target.latitude)],
+      zoom: 17,
+      duration: 800,
+    });
+  }, [locate, request, mapReady, loading, errorMessage, locations]);
+
   const selectedSpecies = selectedLocation
     ? getPublishedSpecies(selectedLocation)
     : [];
@@ -430,6 +465,7 @@ export default function MapScreen() {
           console.error("Map failed to load");
         }}
         onDidFinishLoadingMap={() => {
+          setMapReady(true);
           console.log("Map style loaded successfully");
         }}
       >
@@ -498,6 +534,14 @@ export default function MapScreen() {
                   size={20}
                   color={C.white}
                 />
+
+                {isAnimal && getPublishedSpecies(location).length > 1 && (
+                  <View style={styles.countBadge}>
+                    <Text style={styles.countText}>
+                      {getPublishedSpecies(location).length}
+                    </Text>
+                  </View>
+                )}
               </View>
             </Marker>
           );
@@ -556,7 +600,15 @@ export default function MapScreen() {
                   >
                     <Ionicons name="paw" size={16} color={C.teal} />
                     <Text style={styles.resultText} numberOfLines={1}>
-                      {getAnimalName(location)}
+                      {getPublishedSpecies(location).length > 1
+                        ? `${
+                            getPublishedSpecies(location).find((s) =>
+                              s.common_name
+                                .toLowerCase()
+                                .includes(searchQuery.trim().toLowerCase()),
+                            )?.common_name
+                          } (${location.name})`
+                        : getAnimalName(location)}
                     </Text>
                   </Pressable>
                 ))
@@ -598,6 +650,27 @@ export default function MapScreen() {
           >
             <Ionicons name="locate" size={24} color={C.teal} />
           </Pressable>
+
+          {isNavigating && navigationDestination && (
+            <View style={styles.navBar}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.navTitle} numberOfLines={1}>
+                  Navigating to {getAnimalName(navigationDestination)}
+                </Text>
+                <Text style={styles.navMessage}>{routeMessage}</Text>
+              </View>
+
+              <Pressable
+                style={styles.exitButton}
+                onPress={stopNavigation}
+                accessibilityRole="button"
+                accessibilityLabel="Exit navigation"
+              >
+                <Ionicons name="close" size={16} color={C.white} />
+                <Text style={styles.exitText}>Exit</Text>
+              </Pressable>
+            </View>
+          )}
 
           {selectedLocation && (
             <View style={styles.infoCard}>
@@ -700,14 +773,6 @@ export default function MapScreen() {
                   Get Walking Directions
                 </Text>
               </Pressable>
-
-              {!!routeMessage && (
-                <Text style={styles.routeMessage}>
-                  {isNavigating && navigationDestination
-                    ? `Navigating to ${getAnimalName(navigationDestination)}\n${routeMessage}`
-                    : routeMessage}
-                </Text>
-              )}
 
               <Text style={styles.approximate}>Location is approximate.</Text>
             </View>
@@ -955,5 +1020,50 @@ const styles = StyleSheet.create({
     fontSize: 10,
     marginTop: 8,
     textAlign: "center",
+  },
+  countBadge: {
+    position: "absolute",
+    top: -3,
+    right: -3,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: C.text,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  countText: { color: C.white, fontSize: 10, fontWeight: "800" },
+  navBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 12,
+    borderRadius: 18,
+    backgroundColor: C.white,
+    elevation: 6,
+  },
+  navTitle: {
+    color: C.text,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  navMessage: {
+    color: C.muted,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  exitButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: C.orange,
+  },
+  exitText: {
+    color: C.white,
+    fontSize: 13,
+    fontWeight: "800",
   },
 });

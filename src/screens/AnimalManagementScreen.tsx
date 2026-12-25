@@ -1,15 +1,28 @@
 import { supabase } from "@/lib/supabase";
+import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as MediaLibrary from "expo-media-library/legacy";
-import { router } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { router, Stack, useFocusEffect } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
+  FlatList,
   Image,
+  KeyboardAvoidingView,
   Modal,
-  SafeAreaView,
+  Platform,
+  Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
@@ -19,7 +32,38 @@ import {
   View,
 } from "react-native";
 import QRCode from "react-native-qrcode-svg";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import ViewShot from "react-native-view-shot";
+
+const C = {
+  teal: "#34857B",
+  pale: "#E9F1F0",
+  white: "#FFFFFF",
+  bg: "#F5F7F8",
+  text: "#1C2B23",
+  textSoft: "#52645C",
+  muted: "#6F7C76",
+  border: "#E5EAE8",
+  chip: "#F0F3F2",
+  red: "#C0392B",
+  redPale: "#FCEDEB",
+  green: "#2F7D4F",
+  greenPale: "#E3F3E8",
+  amber: "#8A5A00",
+  amberPale: "#FFF2D6",
+  overlay: "rgba(0,0,0,0.45)",
+};
+
+type PublishFilter = "All" | "Published" | "Unpublished";
+
+const PUBLISH_FILTERS: PublishFilter[] = ["All", "Published", "Unpublished"];
+
+type FormErrors = Partial<
+  Record<"common_name" | "scientific_name" | "category_id", string>
+>;
 
 type Species = {
   id: string;
@@ -109,9 +153,42 @@ export default function AnimalManagementScreen() {
   const [newEnvironmentTag, setNewEnvironmentTag] = useState("");
   const [creatingTag, setCreatingTag] = useState<TagType | null>(null);
 
+  const [search, setSearch] = useState("");
+  // null until loaded, so animals are never wrongly marked as missing
+  const [locatedIds, setLocatedIds] = useState<Set<string> | null>(null);
+  const [onlyUnlocated, setOnlyUnlocated] = useState(false);
+  const [publishFilter, setPublishFilter] = useState<PublishFilter>("All");
+  const [refreshing, setRefreshing] = useState(false);
+  const [menuAnimal, setMenuAnimal] = useState<Species | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FormErrors>({});
+  const formSnapshot = useRef("");
+  const formScroll = useRef<any>(null);
+  const insets = useSafeAreaInsets();
+
   useEffect(() => {
     checkStaffAccess();
   }, []);
+
+  const loadLocations = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("species_locations")
+      .select("species_id");
+
+    if (error) {
+      console.warn("Animal locations could not be loaded:", error.message);
+      return;
+    }
+
+    setLocatedIds(new Set((data ?? []).map((row) => row.species_id)));
+  }, []);
+
+  // Refresh when returning from the location picker
+  useFocusEffect(
+    useCallback(() => {
+      loadLocations();
+    }, [loadLocations]),
+  );
 
   const checkStaffAccess = async () => {
     setLoading(true);
@@ -150,6 +227,7 @@ export default function AnimalManagementScreen() {
 
     setAnimals(animalsResult.data ?? []);
     setCategories(categoriesResult.data ?? []);
+    await loadLocations();
   };
 
   const loadHabitatTags = async () => {
@@ -174,7 +252,16 @@ export default function AnimalManagementScreen() {
       ...previous,
       [field]: value,
     }));
+    setErrors((previous) => ({ ...previous, [field]: undefined }));
   };
+
+  // Used to detect unsaved changes
+  const takeSnapshot = (
+    values: AnimalForm,
+    tagIds: string[],
+    image: string | null,
+    removed: boolean,
+  ) => JSON.stringify([values, [...tagIds].sort(), image, removed]);
 
   const pickImage = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -209,14 +296,21 @@ export default function AnimalManagementScreen() {
     setSelectedEnvironmentTags([]);
     setNewGeographicalTag("");
     setNewEnvironmentTag("");
+    setErrors({});
+    formSnapshot.current = takeSnapshot(emptyForm, [], null, false);
     setShowForm(true);
   };
 
   const startEditing = async (animal: Species) => {
+    if (openingId) return;
+    setOpeningId(animal.id);
+
     const { data, error } = await supabase
       .from("species_habitat_tags")
       .select("habitat_tag_id, habitat_tags(tag_type)")
       .eq("species_id", animal.id);
+
+    setOpeningId(null);
 
     if (error) {
       Alert.alert("Error", "Could not load this animal's habitat tags.");
@@ -238,7 +332,7 @@ export default function AnimalManagementScreen() {
 
     setEditingId(animal.id);
 
-    setForm({
+    const values: AnimalForm = {
       category_id: animal.category_id ?? null,
       common_name: animal.common_name,
       scientific_name: animal.scientific_name,
@@ -249,7 +343,16 @@ export default function AnimalManagementScreen() {
       conservation_status: animal.conservation_status ?? "",
       cover_image_url: animal.cover_image_url ?? "",
       is_published: animal.is_published,
-    });
+    };
+
+    setForm(values);
+    setErrors({});
+    formSnapshot.current = takeSnapshot(
+      values,
+      [...geographicalIds, ...environmentIds],
+      null,
+      false,
+    );
 
     setSelectedGeographicalTags(geographicalIds);
     setSelectedEnvironmentTags(environmentIds);
@@ -346,19 +449,60 @@ export default function AnimalManagementScreen() {
     setCreatingTag(null);
   };
 
-  const saveAnimal = async () => {
-    if (
-      !form.common_name.trim() ||
-      !form.scientific_name.trim() ||
-      !form.category_id
-    ) {
-      Alert.alert(
-        "Missing information",
-        "Common name, scientific name, and animal category are required.",
-      );
+  const handleSavePress = () => {
+    const nextErrors: FormErrors = {};
+
+    if (!form.common_name.trim()) {
+      nextErrors.common_name = "Enter the common name.";
+    }
+    if (!form.scientific_name.trim()) {
+      nextErrors.scientific_name = "Enter the scientific name.";
+    }
+    if (!form.category_id) {
+      nextErrors.category_id = "Choose a category.";
+    }
+
+    setErrors(nextErrors);
+
+    if (Object.keys(nextErrors).length > 0) {
+      formScroll.current?.scrollTo({ y: 0, animated: true });
       return;
     }
 
+    const wasPublished = editingId
+      ? Boolean(animals.find((item) => item.id === editingId)?.is_published)
+      : false;
+
+    if (form.is_published === wasPublished) {
+      saveAnimal();
+      return;
+    }
+
+    confirmPublishChange(
+      form.common_name.trim(),
+      form.is_published,
+      saveAnimal,
+    );
+  };
+
+  const confirmPublishChange = (
+    name: string,
+    publish: boolean,
+    onConfirm: () => void,
+  ) => {
+    Alert.alert(
+      publish ? "Publish animal?" : "Unpublish animal?",
+      publish
+        ? `${name} will be visible to visitors.`
+        : `${name} will be hidden from visitors.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: publish ? "Publish" : "Unpublish", onPress: onConfirm },
+      ],
+    );
+  };
+
+  const saveAnimal = async () => {
     setSaving(true);
 
     const oldImageUrl = form.cover_image_url || null;
@@ -681,18 +825,19 @@ export default function AnimalManagementScreen() {
       <View style={styles.tagSection}>
         <Text style={styles.label}>{title}</Text>
 
-        <View style={styles.tagContainer}>
+        <View style={styles.chipRow}>
           {tags.map((tag) => {
             const selected = selectedIds.includes(tag.id);
 
             return (
               <TouchableOpacity
                 key={tag.id}
-                style={[styles.tag, selected && styles.selectedTag]}
+                style={[styles.chip, selected && styles.chipSelected]}
+                accessibilityState={{ selected }}
                 onPress={() => toggleTag(tag)}
               >
                 <Text
-                  style={[styles.tagText, selected && styles.selectedTagText]}
+                  style={[styles.chipText, selected && styles.chipTextSelected]}
                 >
                   {selected ? "✓ " : ""}
                   {tag.name}
@@ -712,6 +857,11 @@ export default function AnimalManagementScreen() {
             value={newTagValue}
             onChangeText={setNewTagValue}
             placeholder="Create a new tag..."
+            placeholderTextColor={C.muted}
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (creatingTag === null) createTag(tagType);
+            }}
           />
 
           <TouchableOpacity
@@ -723,7 +873,7 @@ export default function AnimalManagementScreen() {
             disabled={creatingTag !== null}
           >
             <Text style={styles.buttonText}>
-              {creatingTag === tagType ? "..." : "+ Add"}
+              {creatingTag === tagType ? "..." : "Add"}
             </Text>
           </TouchableOpacity>
         </View>
@@ -731,251 +881,602 @@ export default function AnimalManagementScreen() {
     );
   };
 
-  if (loading) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#34857B" />
-        <Text style={styles.muted}>Checking staff access...</Text>
-      </View>
-    );
-  }
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingId(null);
+    setSelectedImage(null);
+    setRemoveImage(false);
+    setNewGeographicalTag("");
+    setNewEnvironmentTag("");
+    setErrors({});
+  };
 
-  if (!isStaff) {
+  const requestCloseForm = () => {
+    if (saving) return;
+
+    const changed =
+      takeSnapshot(
+        form,
+        [...selectedGeographicalTags, ...selectedEnvironmentTags],
+        selectedImage,
+        removeImage,
+      ) !== formSnapshot.current;
+
+    if (!changed) {
+      closeForm();
+      return;
+    }
+
+    Alert.alert("Discard changes?", "Your changes have not been saved.", [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: closeForm },
+    ]);
+  };
+
+  // Android back button closes the menu or form before leaving the screen
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (menuAnimal) {
+          setMenuAnimal(null);
+          return true;
+        }
+        if (showForm) {
+          requestCloseForm();
+          return true;
+        }
+        return false;
+      },
+    );
+
+    return () => subscription.remove();
+  });
+
+  const goBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)");
+    }
+  };
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([loadAnimals(), loadHabitatTags()]);
+    setRefreshing(false);
+  };
+
+  const runMenuAction = (action: (animal: Species) => void) => {
+    const animal = menuAnimal;
+    setMenuAnimal(null);
+    if (animal) action(animal);
+  };
+
+  const categoryName = (id: string | null) =>
+    categories.find((category) => category.id === id)?.name ?? "No category";
+
+  const publishedCount = animals.filter((item) => item.is_published).length;
+  const filterCounts: Record<PublishFilter, number> = {
+    All: animals.length,
+    Published: publishedCount,
+    Unpublished: animals.length - publishedCount,
+  };
+
+  const hasNoLocation = (animal: Species) =>
+    locatedIds !== null && !locatedIds.has(animal.id);
+  const unlocatedCount = animals.filter(hasNoLocation).length;
+
+  const query = search.trim().toLowerCase();
+  const visibleAnimals = animals.filter(
+    (animal) =>
+      (!onlyUnlocated || hasNoLocation(animal)) &&
+      (publishFilter === "All" ||
+        animal.is_published === (publishFilter === "Published")) &&
+      (animal.common_name.toLowerCase().includes(query) ||
+        (animal.scientific_name ?? "").toLowerCase().includes(query)),
+  );
+
+  const currentImage =
+    selectedImage || (!removeImage ? form.cover_image_url : null);
+
+  if (loading || !isStaff) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.title}>Access Denied</Text>
-        <Text style={styles.muted}>
-          You do not have permission to access animal management.
-        </Text>
-      </View>
+      <SafeAreaView style={styles.safe}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <StatusBar style="dark" />
+        <Header title="Animal Management" onBack={goBack} />
+
+        <View style={styles.center}>
+          {loading ? (
+            <>
+              <ActivityIndicator size="large" color={C.teal} />
+              <Text style={styles.muted}>Checking staff access...</Text>
+            </>
+          ) : (
+            <>
+              <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
+              <Text style={styles.emptyTitle}>Access Denied</Text>
+              <Text style={styles.muted}>
+                You do not have permission to access animal management.
+              </Text>
+            </>
+          )}
+        </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Animal Management</Text>
-        <Text style={styles.muted}>
-          Manage animal information displayed in NatLens.
-        </Text>
+    <View style={styles.flex}>
+      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+        <Stack.Screen
+          options={{ headerShown: false, gestureEnabled: !showForm }}
+        />
+        <StatusBar style="dark" />
 
-        <TouchableOpacity style={styles.primaryButton} onPress={startNewAnimal}>
-          <Text style={styles.buttonText}>+ Add New Animal</Text>
-        </TouchableOpacity>
+        <View style={styles.screen}>
+          <Header title="Animal Management" onBack={goBack}>
+            <TouchableOpacity
+              style={styles.addButton}
+              onPress={startNewAnimal}
+              accessibilityRole="button"
+              accessibilityLabel="Add new animal"
+            >
+              <Ionicons name="add" size={18} color={C.white} />
+              <Text style={styles.buttonText}>Add</Text>
+            </TouchableOpacity>
+          </Header>
 
-        {showForm && (
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>
-              {editingId ? "Edit Animal" : "Add Animal"}
-            </Text>
-
-            <Field
-              label="Common Name *"
-              value={form.common_name}
-              onChange={(v) => updateField("common_name", v)}
-            />
-
-            <Field
-              label="Scientific Name *"
-              value={form.scientific_name}
-              onChange={(v) => updateField("scientific_name", v)}
-            />
-
-            <Dropdown
-              label="Animal Category *"
-              value={
-                categories.find((category) => category.id === form.category_id)
-                  ?.name ?? ""
-              }
-              options={categories.map((category) => category.name)}
-              onChange={(name) => {
-                const selectedCategory = categories.find(
-                  (category) => category.name === name,
-                );
-
-                updateField("category_id", selectedCategory?.id ?? null);
-              }}
-            />
-
-            <Field
-              label="Description"
-              value={form.description ?? ""}
-              onChange={(v) => updateField("description", v)}
-              multiline
-            />
-
-            {renderTagSelector(
-              "Geographical Range",
-              "geographical_range",
-              selectedGeographicalTags,
-              newGeographicalTag,
-              setNewGeographicalTag,
-            )}
-
-            {renderTagSelector(
-              "Habitat Environment",
-              "habitat_environment",
-              selectedEnvironmentTags,
-              newEnvironmentTag,
-              setNewEnvironmentTag,
-            )}
-
-            <Dropdown
-              label="Diet"
-              value={form.diet ?? ""}
-              options={DIET_OPTIONS}
-              onChange={(v) => updateField("diet", v)}
-            />
-
-            <Field
-              label="Average Height"
-              value={form.average_height ?? ""}
-              onChange={(v) => updateField("average_height", v)}
-            />
-
-            <Field
-              label="Average Weight"
-              value={form.average_weight ?? ""}
-              onChange={(v) => updateField("average_weight", v)}
-            />
-
-            <Dropdown
-              label="Conservation Status"
-              value={form.conservation_status ?? ""}
-              options={CONSERVATION_OPTIONS}
-              onChange={(v) => updateField("conservation_status", v)}
-            />
-
-            <View style={styles.field}>
-              <Text style={styles.label}>Animal Image</Text>
-
-              {(selectedImage || (form.cover_image_url && !removeImage)) && (
-                <Image
-                  source={{ uri: selectedImage || form.cover_image_url || "" }}
-                  style={styles.imagePreview}
-                  resizeMode="cover"
-                />
-              )}
-
-              <TouchableOpacity
-                style={styles.imagePickerButton}
-                onPress={pickImage}
-              >
-                <Text style={styles.imagePickerText}>
-                  {selectedImage || (form.cover_image_url && !removeImage)
-                    ? "Change Image"
-                    : "Select Animal Image"}
-                </Text>
-              </TouchableOpacity>
-
-              {form.cover_image_url && !removeImage && (
+          {/* Search and filter */}
+          <View style={styles.toolbar}>
+            <View style={styles.searchBox}>
+              <Ionicons name="search-outline" size={19} color={C.muted} />
+              <TextInput
+                style={styles.searchInput}
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search common or scientific name"
+                placeholderTextColor={C.muted}
+                autoCorrect={false}
+                autoCapitalize="none"
+                returnKeyType="search"
+              />
+              {search.length > 0 && (
                 <TouchableOpacity
-                  style={styles.removeImageButton}
-                  onPress={() => {
-                    setRemoveImage(true);
-                    setSelectedImage(null);
-                  }}
+                  onPress={() => setSearch("")}
+                  hitSlop={12}
+                  accessibilityLabel="Clear search"
                 >
-                  <Text style={styles.removeImageText}>
-                    Remove Current Image
-                  </Text>
+                  <Ionicons name="close-circle" size={19} color={C.muted} />
                 </TouchableOpacity>
               )}
             </View>
 
-            <View style={styles.switchRow}>
-              <Text style={styles.label}>Publish Animal</Text>
-              <Switch
-                value={form.is_published}
-                onValueChange={(v) => updateField("is_published", v)}
-                trackColor={{ true: "#34857B" }}
-              />
+            <View style={styles.segmented}>
+              {PUBLISH_FILTERS.map((filter) => {
+                const active = publishFilter === filter;
+
+                return (
+                  <TouchableOpacity
+                    key={filter}
+                    style={[styles.segment, active && styles.segmentActive]}
+                    onPress={() => setPublishFilter(filter)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                  >
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        active && styles.segmentTextActive,
+                      ]}
+                    >
+                      {filter} ({filterCounts[filter]})
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
             <TouchableOpacity
-              style={[styles.primaryButton, saving && styles.disabledButton]}
-              onPress={saveAnimal}
-              disabled={saving}
+              style={[
+                styles.locationFilter,
+                onlyUnlocated && styles.locationFilterActive,
+              ]}
+              onPress={() => setOnlyUnlocated((previous) => !previous)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: onlyUnlocated }}
             >
-              <Text style={styles.buttonText}>
-                {saving ? "Saving..." : "Save Animal"}
+              <Ionicons
+                name="location-outline"
+                size={16}
+                color={onlyUnlocated ? C.white : C.textSoft}
+              />
+              <Text
+                style={[
+                  styles.segmentText,
+                  onlyUnlocated && styles.locationFilterTextActive,
+                ]}
+              >
+                No location ({unlocatedCount})
               </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => {
-                setShowForm(false);
-                setEditingId(null);
-                setSelectedImage(null);
-                setRemoveImage(false);
-                setNewGeographicalTag("");
-                setNewEnvironmentTag("");
-              }}
-              disabled={saving}
-            >
-              <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
           </View>
-        )}
 
-        <Text style={styles.sectionTitle}>
-          Animal Records ({animals.length})
-        </Text>
+          <FlatList
+            data={visibleAnimals}
+            keyExtractor={(animal) => animal.id}
+            contentContainerStyle={[
+              styles.list,
+              { paddingBottom: insets.bottom + 24 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                tintColor={C.teal}
+                colors={[C.teal]}
+              />
+            }
+            ListEmptyComponent={
+              <View style={styles.empty}>
+                <Ionicons name="paw-outline" size={40} color={C.muted} />
+                <Text style={styles.emptyTitle}>
+                  {animals.length === 0 ? "No animals yet" : "No matches"}
+                </Text>
+                <Text style={styles.muted}>
+                  {animals.length === 0
+                    ? "Tap Add to create the first record."
+                    : "Try another name or filter."}
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                style={styles.animalCard}
+                onPress={() => startEditing(item)}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${item.common_name}`}
+              >
+                {item.cover_image_url ? (
+                  <Image
+                    source={{ uri: item.cover_image_url }}
+                    style={styles.thumbnail}
+                  />
+                ) : (
+                  <View style={[styles.thumbnail, styles.thumbnailEmpty]}>
+                    <Ionicons name="image-outline" size={24} color={C.muted} />
+                  </View>
+                )}
 
-        {animals.map((animal) => (
-          <View key={animal.id} style={styles.animalCard}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.animalName}>{animal.common_name}</Text>
-              <Text style={styles.muted}>{animal.scientific_name}</Text>
-              <Text style={styles.status}>
-                {animal.is_published ? "Published" : "Unpublished"}
-              </Text>
+                <View style={styles.flex}>
+                  <Text style={styles.animalName} numberOfLines={1}>
+                    {item.common_name}
+                  </Text>
+                  <Text style={styles.scientificName} numberOfLines={1}>
+                    {item.scientific_name}
+                  </Text>
+
+                  <View style={styles.metaRow}>
+                    <StatusBadge published={item.is_published} />
+                    <Text style={styles.category} numberOfLines={1}>
+                      {categoryName(item.category_id)}
+                    </Text>
+                  </View>
+                  {hasNoLocation(item) && (
+                    <View style={styles.noLocation}>
+                      <Ionicons
+                        name="location-outline"
+                        size={13}
+                        color={C.red}
+                      />
+                      <Text style={styles.noLocationText}>No location set</Text>
+                    </View>
+                  )}
+                </View>
+
+                {openingId === item.id ? (
+                  <ActivityIndicator color={C.teal} style={styles.iconButton} />
+                ) : (
+                  <TouchableOpacity
+                    style={styles.iconButton}
+                    onPress={() => setMenuAnimal(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`More actions for ${item.common_name}`}
+                  >
+                    <Ionicons
+                      name="ellipsis-horizontal"
+                      size={22}
+                      color={C.textSoft}
+                    />
+                  </TouchableOpacity>
+                )}
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      </SafeAreaView>
+
+      {/* Add / Edit form, full screen over the list */}
+      {showForm && (
+        <SafeAreaView
+          style={styles.formScreen}
+          edges={["top", "left", "right"]}
+        >
+          <Header
+            title={editingId ? "Edit Animal" : "Add Animal"}
+            onBack={requestCloseForm}
+            icon="close"
+          />
+
+          <KeyboardAvoidingView
+            style={styles.screen}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+          >
+            <ScrollView
+              ref={formScroll}
+              contentContainerStyle={styles.formContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Section title="Basics">
+                <Field
+                  label="Common Name *"
+                  value={form.common_name}
+                  onChange={(v) => updateField("common_name", v)}
+                  error={errors.common_name}
+                />
+                <Field
+                  label="Scientific Name *"
+                  value={form.scientific_name}
+                  onChange={(v) => updateField("scientific_name", v)}
+                  error={errors.scientific_name}
+                />
+
+                <View style={styles.field}>
+                  <Text style={styles.label}>Animal Category *</Text>
+                  <ChipPicker
+                    options={categories.map((category) => ({
+                      value: category.id,
+                      label: category.name,
+                    }))}
+                    selected={form.category_id}
+                    onSelect={(id) => updateField("category_id", id)}
+                  />
+                  {errors.category_id && (
+                    <Text style={styles.errorText}>{errors.category_id}</Text>
+                  )}
+                </View>
+
+                <Field
+                  label="Description"
+                  value={form.description ?? ""}
+                  onChange={(v) => updateField("description", v)}
+                  multiline
+                />
+              </Section>
+
+              <Section title="Habitat">
+                {renderTagSelector(
+                  "Geographical Range",
+                  "geographical_range",
+                  selectedGeographicalTags,
+                  newGeographicalTag,
+                  setNewGeographicalTag,
+                )}
+                {renderTagSelector(
+                  "Habitat Environment",
+                  "habitat_environment",
+                  selectedEnvironmentTags,
+                  newEnvironmentTag,
+                  setNewEnvironmentTag,
+                )}
+              </Section>
+
+              <Section title="Details">
+                <View style={styles.field}>
+                  <Text style={styles.label}>Diet</Text>
+                  <ChipPicker
+                    options={DIET_OPTIONS.map((diet) => ({
+                      value: diet,
+                      label: diet,
+                    }))}
+                    selected={form.diet}
+                    onSelect={(diet) =>
+                      updateField("diet", form.diet === diet ? "" : diet)
+                    }
+                  />
+                </View>
+
+                <View style={styles.twoColumns}>
+                  <View style={styles.flex}>
+                    <Field
+                      label="Average Height"
+                      value={form.average_height ?? ""}
+                      onChange={(v) => updateField("average_height", v)}
+                      placeholder="e.g. 1.2 m"
+                    />
+                  </View>
+                  <View style={styles.flex}>
+                    <Field
+                      label="Average Weight"
+                      value={form.average_weight ?? ""}
+                      onChange={(v) => updateField("average_weight", v)}
+                      placeholder="e.g. 100 kg"
+                    />
+                  </View>
+                </View>
+
+                <Dropdown
+                  label="Conservation Status"
+                  value={form.conservation_status ?? ""}
+                  options={CONSERVATION_OPTIONS}
+                  onChange={(v) => updateField("conservation_status", v)}
+                />
+              </Section>
+
+              <Section title="Image">
+                {currentImage ? (
+                  <Image
+                    source={{ uri: currentImage }}
+                    style={styles.imagePreview}
+                    resizeMode="cover"
+                  />
+                ) : null}
+
+                <TouchableOpacity
+                  style={styles.outlineButton}
+                  onPress={pickImage}
+                >
+                  <Ionicons name="image-outline" size={18} color={C.teal} />
+                  <Text style={styles.outlineButtonText}>
+                    {currentImage ? "Change Image" : "Select Animal Image"}
+                  </Text>
+                </TouchableOpacity>
+
+                {form.cover_image_url && !removeImage && (
+                  <TouchableOpacity
+                    style={styles.removeImageButton}
+                    onPress={() => {
+                      setRemoveImage(true);
+                      setSelectedImage(null);
+                    }}
+                  >
+                    <Ionicons name="trash-outline" size={17} color={C.red} />
+                    <Text style={styles.removeImageText}>
+                      Remove Current Image
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </Section>
+
+              <Section title="Visibility">
+                <View style={styles.switchRow}>
+                  <View style={styles.flex}>
+                    <Text style={styles.label}>Publish Animal</Text>
+                    <Text style={styles.muted}>
+                      Published animals are visible to visitors.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={form.is_published}
+                    onValueChange={(v) => updateField("is_published", v)}
+                    trackColor={{ true: C.teal }}
+                  />
+                </View>
+              </Section>
+            </ScrollView>
+
+            {/* Fixed save bar */}
+            <View
+              style={[
+                styles.footer,
+                { paddingBottom: Math.max(insets.bottom, 14) },
+              ]}
+            >
+              {Object.values(errors).some(Boolean) && (
+                <Text style={styles.footerError}>
+                  Fill in the required fields under Basics.
+                </Text>
+              )}
+
+              <View style={styles.footerButtons}>
+                <TouchableOpacity
+                  style={[styles.footerButton, styles.cancelButton]}
+                  onPress={requestCloseForm}
+                  disabled={saving}
+                >
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.footerButton,
+                    styles.saveButton,
+                    saving && styles.disabledButton,
+                  ]}
+                  onPress={handleSavePress}
+                  disabled={saving}
+                >
+                  <Text style={styles.buttonText}>
+                    {saving ? "Saving..." : "Save Animal"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      )}
 
-            <View style={styles.actions}>
-              <TouchableOpacity
-                style={styles.editButton}
-                onPress={() => startEditing(animal)}
-              >
-                <Text style={styles.buttonText}>Edit</Text>
-              </TouchableOpacity>
+      {/* Card actions. A plain overlay, so it never clashes with the QR modal */}
+      {menuAnimal && (
+        <View style={styles.menuOverlay}>
+          <Pressable
+            style={styles.flex}
+            onPress={() => setMenuAnimal(null)}
+            accessibilityLabel="Close menu"
+          />
+          <View
+            style={[
+              styles.menuSheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <Text style={styles.menuTitle} numberOfLines={1}>
+              {menuAnimal.common_name}
+            </Text>
 
-              <TouchableOpacity
-                style={styles.qrButton}
-                onPress={() => generateAnimalQR(animal)}
-              >
-                <Text style={styles.qrButtonText}>Generate QR</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.locationButton}
-                onPress={() =>
+            <MenuItem
+              icon="create-outline"
+              label="Edit details"
+              onPress={() => runMenuAction(startEditing)}
+            />
+            <MenuItem
+              icon="qr-code-outline"
+              label="Generate QR code"
+              hint={menuAnimal.is_published ? undefined : "Publish first"}
+              onPress={() => runMenuAction(generateAnimalQR)}
+            />
+            <MenuItem
+              icon="location-outline"
+              label="Set location"
+              onPress={() =>
+                runMenuAction((animal) =>
                   router.push({
                     pathname: "/staff/animal-location-picker",
                     params: { speciesId: animal.id },
-                  })
-                }
-              >
-                <Text style={styles.locationButtonText}>Set Location</Text>
-              </TouchableOpacity>
+                  }),
+                )
+              }
+            />
+            <MenuItem
+              icon={menuAnimal.is_published ? "eye-off-outline" : "eye-outline"}
+              label={menuAnimal.is_published ? "Unpublish" : "Publish"}
+              destructive={menuAnimal.is_published}
+              onPress={() =>
+                runMenuAction((animal) =>
+                  confirmPublishChange(
+                    animal.common_name,
+                    !animal.is_published,
+                    () => togglePublished(animal),
+                  ),
+                )
+              }
+            />
 
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={() => togglePublished(animal)}
-              >
-                <Text style={styles.cancelText}>
-                  {animal.is_published ? "Unpublish" : "Publish"}
-                </Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              style={[
+                styles.footerButton,
+                styles.cancelButton,
+                styles.menuClose,
+              ]}
+              onPress={() => setMenuAnimal(null)}
+            >
+              <Text style={styles.cancelText}>Close</Text>
+            </TouchableOpacity>
           </View>
-        ))}
-
-        {animals.length === 0 && (
-          <Text style={styles.muted}>No animal records found.</Text>
-        )}
-      </ScrollView>
+        </View>
+      )}
 
       <Modal
         visible={qrAnimal !== null}
@@ -985,7 +1486,7 @@ export default function AnimalManagementScreen() {
       >
         <View style={styles.qrModalOverlay}>
           <View style={styles.qrModalCard}>
-            <Text style={styles.sectionTitle}>Animal QR Code</Text>
+            <Text style={styles.menuTitle}>Animal QR Code</Text>
 
             <Text style={styles.animalName}>{qrAnimal?.common_name}</Text>
 
@@ -1007,8 +1508,8 @@ export default function AnimalManagementScreen() {
                   <QRCode
                     value={`natlens://species/${qrAnimal.id}`}
                     size={220}
-                    color="#1C2B23"
-                    backgroundColor="#FFFFFF"
+                    color={C.text}
+                    backgroundColor={C.white}
                     ecl="H"
                     logo={
                       qrAnimal.cover_image_url
@@ -1016,7 +1517,7 @@ export default function AnimalManagementScreen() {
                         : undefined
                     }
                     logoSize={58}
-                    logoBackgroundColor="#FFFFFF"
+                    logoBackgroundColor={C.white}
                     logoMargin={4}
                     logoBorderRadius={30}
                   />
@@ -1031,7 +1532,7 @@ export default function AnimalManagementScreen() {
             </ViewShot>
 
             <TouchableOpacity
-              style={[styles.primaryButton, savingQR && styles.disabledButton]}
+              style={[styles.qrSaveButton, savingQR && styles.disabledButton]}
               onPress={saveQRCode}
               disabled={savingQR}
             >
@@ -1048,7 +1549,7 @@ export default function AnimalManagementScreen() {
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.cancelButton}
+              style={[styles.cancelButton, styles.qrCloseButton]}
               onPress={() => setQrAnimal(null)}
             >
               <Text style={styles.cancelText}>Close</Text>
@@ -1056,7 +1557,117 @@ export default function AnimalManagementScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </View>
+  );
+}
+
+function Header({
+  title,
+  onBack,
+  icon = "chevron-back",
+  children,
+}: {
+  title: string;
+  onBack: () => void;
+  icon?: "chevron-back" | "close";
+  children?: ReactNode;
+}) {
+  return (
+    <View style={styles.header}>
+      <TouchableOpacity
+        style={styles.iconButton}
+        onPress={onBack}
+        accessibilityRole="button"
+        accessibilityLabel={icon === "close" ? "Close" : "Go back"}
+      >
+        <Ionicons name={icon} size={24} color={C.text} />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle} numberOfLines={1}>
+        {title}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+function StatusBadge({ published }: { published: boolean }) {
+  return (
+    <View style={[styles.badge, published && styles.badgePublished]}>
+      <Text style={[styles.badgeText, published && styles.badgeTextPublished]}>
+        {published ? "Published" : "Unpublished"}
+      </Text>
+    </View>
+  );
+}
+
+function ChipPicker({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: { value: string; label: string }[];
+  selected: string | null;
+  onSelect: (value: string) => void;
+}) {
+  return (
+    <View style={styles.chipRow}>
+      {options.map((option) => {
+        const active = selected === option.value;
+
+        return (
+          <TouchableOpacity
+            key={option.value}
+            style={[styles.chip, active && styles.chipSelected]}
+            onPress={() => onSelect(option.value)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            <Text style={[styles.chipText, active && styles.chipTextSelected]}>
+              {option.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+function MenuItem({
+  icon,
+  label,
+  hint,
+  destructive = false,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  hint?: string;
+  destructive?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={styles.menuItem}
+      onPress={onPress}
+      accessibilityRole="button"
+    >
+      <Ionicons name={icon} size={22} color={destructive ? C.red : C.teal} />
+      <Text
+        style={[styles.menuItemText, destructive && styles.destructiveText]}
+      >
+        {label}
+      </Text>
+      {hint && <Text style={styles.muted}>{hint}</Text>}
+    </TouchableOpacity>
   );
 }
 
@@ -1065,23 +1676,35 @@ function Field({
   value,
   onChange,
   multiline = false,
+  placeholder,
+  error,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   multiline?: boolean;
+  placeholder?: string;
+  error?: string;
 }) {
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
-        style={[styles.input, multiline && styles.multiline]}
+        style={[
+          styles.input,
+          multiline && styles.multiline,
+          error ? styles.inputError : null,
+        ]}
         value={value}
         onChangeText={onChange}
         multiline={multiline}
         textAlignVertical={multiline ? "top" : "center"}
-        placeholder={`Enter ${label.replace(" *", "").toLowerCase()}`}
+        placeholder={
+          placeholder ?? `Enter ${label.replace(" *", "").toLowerCase()}`
+        }
+        placeholderTextColor={C.muted}
       />
+      {error && <Text style={styles.errorText}>{error}</Text>}
     </View>
   );
 }
@@ -1107,7 +1730,11 @@ function Dropdown({
         <Text style={value ? styles.dropdownText : styles.dropdownPlaceholder}>
           {value || `Select ${label.toLowerCase()}`}
         </Text>
-        <Text style={styles.dropdownArrow}>{open ? "▲" : "▼"}</Text>
+        <Ionicons
+          name={open ? "chevron-up" : "chevron-down"}
+          size={18}
+          color={C.teal}
+        />
       </TouchableOpacity>
 
       {open && (
@@ -1141,256 +1768,347 @@ function Dropdown({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F5F7F8",
-  },
-  content: {
-    padding: 20,
-    paddingBottom: 40,
-  },
+  safe: { flex: 1, backgroundColor: C.white },
+  screen: { flex: 1, backgroundColor: C.bg },
+  flex: { flex: 1 },
   center: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
+    gap: 10,
     padding: 25,
-    backgroundColor: "#F5F7F8",
+    backgroundColor: C.bg,
   },
-  title: {
-    fontSize: 26,
-    fontWeight: "900",
-    color: "#1C2B23",
-    marginBottom: 6,
+  muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
+
+  // Header
+  header: {
+    height: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    backgroundColor: C.white,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 18,
+    fontWeight: "800",
+    color: C.text,
+    marginLeft: 4,
+  },
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addButton: {
+    height: 38,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 14,
+    marginRight: 8,
+    borderRadius: 9,
+    backgroundColor: C.teal,
+  },
+  buttonText: { color: C.white, fontWeight: "800" },
+
+  // Search and filter
+  toolbar: { padding: 16, paddingBottom: 8, gap: 10 },
+  searchBox: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingHorizontal: 13,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 10,
+  },
+  searchInput: { flex: 1, fontSize: 14, color: C.text, paddingVertical: 0 },
+  segmented: {
+    flexDirection: "row",
+    padding: 3,
+    borderRadius: 10,
+    backgroundColor: C.border,
+  },
+  segment: {
+    flex: 1,
+    height: 34,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segmentActive: { backgroundColor: C.white },
+  segmentText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  segmentTextActive: { color: C.teal, fontWeight: "800" },
+
+  locationFilter: {
+    alignSelf: "flex-start",
+    height: 34,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    borderRadius: 17,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  locationFilterActive: { backgroundColor: C.teal, borderColor: C.teal },
+  locationFilterTextActive: { color: C.white },
+  noLocation: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 6,
+  },
+  noLocationText: { color: C.red, fontSize: 11, fontWeight: "700" },
+
+  // List
+  list: { padding: 16, paddingTop: 8 },
+  animalCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 12,
+    paddingRight: 4,
+    marginBottom: 10,
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  thumbnail: {
+    width: 64,
+    height: 64,
+    borderRadius: 10,
+    backgroundColor: C.chip,
+  },
+  thumbnailEmpty: { alignItems: "center", justifyContent: "center" },
+  animalName: { fontSize: 15, fontWeight: "800", color: C.text },
+  scientificName: {
+    fontSize: 12,
+    fontStyle: "italic",
+    color: C.muted,
+    marginTop: 2,
+  },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 7,
+  },
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: C.amberPale,
+  },
+  badgePublished: { backgroundColor: C.greenPale },
+  badgeText: { fontSize: 10, fontWeight: "800", color: C.amber },
+  badgeTextPublished: { color: C.green },
+  category: { flexShrink: 1, fontSize: 11, color: C.textSoft },
+  empty: { alignItems: "center", paddingTop: 60, gap: 6 },
+  emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
+
+  // Form
+  formScreen: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: C.white,
+  },
+  formContent: { padding: 16, paddingBottom: 30 },
+  section: {
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+    padding: 16,
+    marginBottom: 14,
   },
   sectionTitle: {
-    fontSize: 19,
+    fontSize: 16,
     fontWeight: "800",
-    color: "#1C2B23",
-    marginTop: 24,
+    color: C.text,
     marginBottom: 14,
   },
-  muted: {
-    color: "#8E9A94",
-    fontSize: 13,
-    lineHeight: 20,
-  },
-  primaryButton: {
-    backgroundColor: "#34857B",
-    padding: 15,
-    borderRadius: 12,
-    alignItems: "center",
-    marginTop: 20,
-  },
-  buttonText: {
-    color: "#FFFFFF",
-    fontWeight: "800",
-  },
-  formCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-    marginTop: 20,
-  },
-  field: {
-    marginBottom: 14,
-  },
+  field: { marginBottom: 14 },
+  twoColumns: { flexDirection: "row", gap: 10 },
   label: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#1C2B23",
+    color: C.text,
     marginBottom: 7,
   },
   input: {
     borderWidth: 1,
-    borderColor: "#E5EAE8",
-    backgroundColor: "#FFFFFF",
+    borderColor: C.border,
+    backgroundColor: C.white,
     borderRadius: 10,
     padding: 12,
     fontSize: 14,
-    color: "#1C2B23",
+    color: C.text,
   },
-  multiline: {
-    height: 90,
-  },
-  tagSection: {
-    marginBottom: 18,
-  },
-  tagContainer: {
+  inputError: { borderColor: C.red, backgroundColor: C.redPale },
+  errorText: { color: C.red, fontSize: 12, marginTop: 5 },
+  multiline: { height: 110 },
+  tagSection: { marginBottom: 18 },
+  chipRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    marginBottom: 12,
+    marginBottom: 4,
   },
-  tag: {
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 20,
-    backgroundColor: "#F0F3F2",
+  chip: {
+    minHeight: 38,
+    justifyContent: "center",
+    paddingHorizontal: 13,
+    borderRadius: 19,
+    backgroundColor: C.chip,
     borderWidth: 1,
-    borderColor: "#E5EAE8",
+    borderColor: C.border,
   },
-  selectedTag: {
-    backgroundColor: "#34857B",
-    borderColor: "#34857B",
-  },
-  tagText: {
-    color: "#52645C",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  selectedTagText: {
-    color: "#FFFFFF",
-  },
+  chipSelected: { backgroundColor: C.teal, borderColor: C.teal },
+  chipText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  chipTextSelected: { color: C.white },
   createTagRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    marginTop: 8,
   },
-  tagInput: {
-    flex: 1,
-  },
+  tagInput: { flex: 1 },
   addTagButton: {
-    backgroundColor: "#34857B",
-    paddingHorizontal: 14,
+    backgroundColor: C.teal,
+    paddingHorizontal: 16,
     paddingVertical: 13,
     borderRadius: 10,
   },
-  disabledButton: {
-    opacity: 0.5,
-  },
-  switchRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginVertical: 12,
-  },
-  animalCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 14,
-    padding: 15,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: "#E5EAE8",
-    gap: 12,
-  },
-  animalName: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#1C2B23",
-  },
-  status: {
-    fontSize: 12,
-    color: "#34857B",
-    fontWeight: "700",
-    marginTop: 5,
-  },
-  actions: {
-    flexDirection: "row",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  editButton: {
-    backgroundColor: "#34857B",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-  },
-  cancelButton: {
-    backgroundColor: "#E9F1F0",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-    alignItems: "center",
-  },
-  cancelText: {
-    color: "#34857B",
-    fontWeight: "800",
-  },
-  locationButton: {
-    backgroundColor: "#E9F1F0",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: "#34857B",
-  },
-  locationButtonText: {
-    color: "#34857B",
-    fontWeight: "800",
-  },
+  disabledButton: { opacity: 0.5 },
   dropdown: {
     borderWidth: 1,
-    borderColor: "#E5EAE8",
-    backgroundColor: "#FFFFFF",
+    borderColor: C.border,
     borderRadius: 10,
     padding: 12,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
   },
-
-  dropdownText: {
-    fontSize: 14,
-    color: "#1C2B23",
-  },
-
-  dropdownPlaceholder: {
-    fontSize: 14,
-    color: "#8E9A94",
-  },
-
-  dropdownArrow: {
-    fontSize: 12,
-    color: "#34857B",
-  },
-
+  dropdownText: { fontSize: 14, color: C.text },
+  dropdownPlaceholder: { fontSize: 14, color: C.muted },
   dropdownOptions: {
     marginTop: 6,
     borderWidth: 1,
-    borderColor: "#E5EAE8",
+    borderColor: C.border,
     borderRadius: 10,
-    backgroundColor: "#FFFFFF",
     overflow: "hidden",
   },
-
   dropdownOption: {
     padding: 13,
     borderBottomWidth: 1,
-    borderBottomColor: "#F0F3F2",
+    borderBottomColor: C.chip,
   },
-
-  dropdownOptionSelected: {
-    backgroundColor: "#E9F1F0",
-  },
-
-  dropdownOptionSelectedText: {
-    color: "#34857B",
-    fontWeight: "800",
-  },
+  dropdownOptionSelected: { backgroundColor: C.pale },
+  dropdownOptionSelectedText: { color: C.teal, fontWeight: "800" },
   imagePreview: {
     width: "100%",
-    height: 200,
-    borderRadius: 12,
+    aspectRatio: 4 / 3,
+    borderRadius: 10,
     marginBottom: 10,
-    backgroundColor: "#F0F3F2",
+    backgroundColor: C.chip,
   },
-
-  imagePickerButton: {
-    backgroundColor: "#E9F1F0",
-    padding: 13,
+  outlineButton: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: C.teal,
+  },
+  outlineButtonText: { color: C.teal, fontWeight: "800" },
+  removeImageButton: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 8,
+  },
+  removeImageText: { color: C.red, fontWeight: "800" },
+  switchRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  footer: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    backgroundColor: C.white,
+    borderTopWidth: 1,
+    borderTopColor: C.border,
+  },
+  footerError: { color: C.red, fontSize: 12, marginBottom: 8 },
+  footerButtons: { flexDirection: "row", gap: 10 },
+  footerButton: {
+    height: 48,
     borderRadius: 10,
     alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#34857B",
+    justifyContent: "center",
+    paddingHorizontal: 20,
   },
+  cancelButton: {
+    backgroundColor: C.pale,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  cancelText: { color: C.teal, fontWeight: "800" },
+  saveButton: { flex: 1, backgroundColor: C.teal },
 
-  imagePickerText: {
-    color: "#34857B",
-    fontWeight: "800",
+  // Action menu
+  menuOverlay: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: C.overlay,
   },
+  menuSheet: {
+    backgroundColor: C.white,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    padding: 18,
+  },
+  menuTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: C.text,
+    marginBottom: 8,
+  },
+  menuItem: {
+    height: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  menuItemText: { flex: 1, fontSize: 14, fontWeight: "700", color: C.text },
+  destructiveText: { color: C.red },
+  menuClose: { marginTop: 14 },
+
+  // QR modal
   qrModalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: C.overlay,
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
@@ -1398,23 +2116,13 @@ const styles = StyleSheet.create({
   qrModalCard: {
     width: "100%",
     maxWidth: 380,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
+    backgroundColor: C.white,
+    borderRadius: 16,
     padding: 22,
     alignItems: "center",
   },
-  qrButton: {
-    backgroundColor: "#1C2B23",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-  },
-  qrButtonText: {
-    color: "#FFFFFF",
-    fontWeight: "800",
-  },
   qrDesign: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: C.white,
     padding: 20,
     alignItems: "center",
     borderRadius: 16,
@@ -1422,44 +2130,34 @@ const styles = StyleSheet.create({
   qrBrand: {
     fontSize: 18,
     fontWeight: "900",
-    color: "#34857B",
+    color: C.teal,
     letterSpacing: 3,
     marginBottom: 16,
   },
   qrAnimalName: {
     fontSize: 17,
     fontWeight: "900",
-    color: "#1C2B23",
+    color: C.text,
     marginTop: 16,
   },
-  qrFooter: {
-    fontSize: 11,
-    color: "#8E9A94",
-    marginTop: 5,
+  qrFooter: { fontSize: 11, color: C.muted, marginTop: 5 },
+  qrSaveButton: {
+    alignSelf: "stretch",
+    height: 48,
+    borderRadius: 10,
+    backgroundColor: C.teal,
+    alignItems: "center",
+    justifyContent: "center",
   },
   secondaryButton: {
+    alignSelf: "stretch",
+    alignItems: "center",
     borderWidth: 1,
-    borderColor: "#34857B",
-    paddingHorizontal: 20,
+    borderColor: C.teal,
     paddingVertical: 12,
     borderRadius: 10,
     marginTop: 10,
   },
-  secondaryButtonText: {
-    color: "#34857B",
-    fontWeight: "800",
-  },
-  removeImageButton: {
-    borderWidth: 1,
-    borderColor: "#D9534F",
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 9,
-    alignItems: "center",
-    marginTop: 10,
-  },
-  removeImageText: {
-    color: "#D9534F",
-    fontWeight: "800",
-  },
+  secondaryButtonText: { color: C.teal, fontWeight: "800" },
+  qrCloseButton: { alignSelf: "stretch", marginTop: 10 },
 });

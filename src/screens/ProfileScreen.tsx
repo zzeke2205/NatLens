@@ -1,6 +1,6 @@
 import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
-import { router, useFocusEffect } from "expo-router";
+import { Href, router, useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import {
   useCallback,
@@ -21,6 +21,9 @@ import {
   TouchableOpacity,
   View,
   useWindowDimensions,
+  type PressableProps,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -639,6 +642,16 @@ export default function ProfileScreen() {
     router.push("/edit-profile");
   };
 
+  const openTerms = () => {
+    setSettingsMenuVisible(false);
+    router.push("/legal/terms" as Href);
+  };
+
+  const openPrivacy = () => {
+    setSettingsMenuVisible(false);
+    router.push("/legal/privacy" as Href);
+  };
+
   // Log out
   const handleLogout = () => {
     setSettingsMenuVisible(false);
@@ -852,10 +865,10 @@ export default function ProfileScreen() {
         return {
           id: badge.id,
           name: badge.name,
-          description:
-            badge.description ||
+          description: badge.description || "An achievement badge.",
+          requirementDescription:
             badge.requirement_description ||
-            "An achievement badge.",
+            "No requirement description available.",
           imageUrl: badge.image_url,
           emoji: "🏅",
           isOwned,
@@ -894,6 +907,7 @@ export default function ProfileScreen() {
           id: item.id,
           name: item.name,
           description: item.description || "A NatLens collectible.",
+          requirementDescription: null,
           imageUrl: item.image_url,
           emoji: "🎁",
           isOwned,
@@ -1223,6 +1237,15 @@ export default function ProfileScreen() {
             <Text style={s.detailName}>{selectedItem.name}</Text>
             <Text style={s.detailDescription}>{selectedItem.description}</Text>
 
+            {selectedItem.requirementDescription && (
+              <View style={s.requirementContainer}>
+                <Text style={s.requirementTitle}>Unlock Requirement</Text>
+                <Text style={s.requirementDescription}>
+                  {selectedItem.requirementDescription}
+                </Text>
+              </View>
+            )}
+
             {selectedItem.progressLabel !== "" && (
               <Text style={s.progressLabel}>{selectedItem.progressLabel}</Text>
             )}
@@ -1271,6 +1294,44 @@ export default function ProfileScreen() {
               Edit profile and change password
             </Text>
           </View>
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </TouchableOpacity>
+
+        <View style={s.menuDivider} />
+
+        <TouchableOpacity style={s.menuOption} onPress={openTerms}>
+          <View style={s.menuIcon}>
+            <Ionicons name="document-text-outline" size={22} color={C.teal} />
+          </View>
+
+          <View style={s.menuOptionTextContainer}>
+            <Text style={s.menuOptionTitle}>Terms & Conditions</Text>
+            <Text style={s.menuOptionDescription}>
+              Read the terms of using NatLens
+            </Text>
+          </View>
+
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </TouchableOpacity>
+
+        <View style={s.menuDivider} />
+
+        <TouchableOpacity style={s.menuOption} onPress={openPrivacy}>
+          <View style={s.menuIcon}>
+            <Ionicons
+              name="shield-checkmark-outline"
+              size={22}
+              color={C.teal}
+            />
+          </View>
+
+          <View style={s.menuOptionTextContainer}>
+            <Text style={s.menuOptionTitle}>Privacy Notice</Text>
+            <Text style={s.menuOptionDescription}>
+              Learn how NatLens handles your information
+            </Text>
+          </View>
+
           <Ionicons name="chevron-forward" size={20} color={C.muted} />
         </TouchableOpacity>
 
@@ -1789,6 +1850,24 @@ const s = StyleSheet.create({
     textAlign: "center",
     marginTop: 6,
     marginBottom: 14,
+  },
+  requirementContainer: {
+    width: "100%",
+    backgroundColor: C.pale,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 12,
+  },
+  requirementTitle: {
+    color: C.tealDark,
+    fontSize: 13,
+    fontWeight: "800",
+    marginBottom: 5,
+  },
+  requirementDescription: {
+    color: C.textSoft,
+    fontSize: 12,
+    lineHeight: 18,
   },
 
   // ==========================================

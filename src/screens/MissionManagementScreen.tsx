@@ -1,20 +1,74 @@
 import { supabase } from "@/lib/supabase";
-import { useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import DateTimePicker, {
+  DateTimePickerAndroid,
+} from "@react-native-community/datetimepicker";
+import { router, Stack, useFocusEffect } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Modal,
-    Platform,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  BackHandler,
+  FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+
+const C = {
+  teal: "#34857B",
+  pale: "#E9F1F0",
+  white: "#FFFFFF",
+  bg: "#F5F7F8",
+  text: "#1C2B23",
+  textSoft: "#52645C",
+  muted: "#6F7C76",
+  border: "#E5EAE8",
+  chip: "#F0F3F2",
+  red: "#C0392B",
+  redPale: "#FCEDEB",
+  green: "#2F7D4F",
+  greenPale: "#E3F3E8",
+  amber: "#8A5A00",
+  amberPale: "#FFF2D6",
+  overlay: "rgba(0,0,0,0.45)",
+};
+
+// Must match the types handled by the complete_mission database function
+const TYPE = {
+  count: "collect_species_count",
+  species: "collect_species",
+  category: "collect_category_count",
+};
+const MISSION_TYPES = [
+  { label: "Species Count", value: TYPE.count },
+  { label: "Specific Species", value: TYPE.species },
+  { label: "Category", value: TYPE.category },
+];
+
+type StatusFilter = "All" | "Active" | "Inactive";
+type ScheduleFilter = "All" | "Upcoming" | "Ongoing" | "Ended";
 
 type Mission = {
   id: string;
@@ -22,954 +76,1280 @@ type Mission = {
   description: string | null;
   mission_type: string;
   target_value: number;
+  target_species_id: string | null;
+  target_category_id: string | null;
   points_reward: number;
   token_reward: number;
   is_active: boolean;
   start_at: string | null;
   end_at: string | null;
-  created_at: string;
 };
 
 type MissionForm = {
   title: string;
   description: string;
+  mission_type: string;
   target_value: string;
+  target_species_id: string;
+  target_category_id: string;
   points_reward: string;
   token_reward: string;
-  start_at: string;
+  is_active: boolean;
+  start_at: string; // full ISO string, or empty
   end_at: string;
 };
 
-const EMPTY_FORM: MissionForm = {
+type DateField = "start_at" | "end_at";
+type FormErrors = Partial<Record<keyof MissionForm, string>>;
+type SpeciesOption = { id: string; common_name: string; is_published: boolean };
+type CategoryOption = { id: string; name: string };
+
+const emptyForm: MissionForm = {
   title: "",
   description: "",
+  mission_type: TYPE.count,
   target_value: "1",
+  target_species_id: "",
+  target_category_id: "",
   points_reward: "0",
   token_reward: "0",
+  is_active: true,
   start_at: "",
   end_at: "",
 };
 
-const C = {
-  teal: "#34857B",
-  background: "#F5F7F8",
-  white: "#FFFFFF",
-  text: "#1C2B23",
-  muted: "#8E9A94",
-  border: "#E5EAE8",
-  green: "#52A66A",
-  orange: "#FF6A48",
-  red: "#D9534F",
+const scheduleOf = (m: Mission): Exclude<ScheduleFilter, "All"> => {
+  const now = Date.now();
+  if (m.end_at && new Date(m.end_at).getTime() < now) return "Ended";
+  if (m.start_at && new Date(m.start_at).getTime() > now) return "Upcoming";
+  return "Ongoing";
+};
+
+const scheduleLabel = (m: Mission) => {
+  const day = (value: string) => new Date(value).toLocaleDateString();
+  if (m.start_at && m.end_at) return `${day(m.start_at)} to ${day(m.end_at)}`;
+  if (m.start_at) return `Starts ${day(m.start_at)}`;
+  if (m.end_at) return `Ends ${day(m.end_at)}`;
+  return "No date limits";
 };
 
 export default function MissionManagementScreen() {
-  const [missions, setMissions] = useState<Mission[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [isStaff, setIsStaff] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [missions, setMissions] = useState<Mission[]>([]);
+  const [species, setSpecies] = useState<SpeciesOption[]>([]);
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
 
-  const [modalVisible, setModalVisible] = useState(false);
-  const [editingMission, setEditingMission] = useState<Mission | null>(null);
-  const [form, setForm] = useState<MissionForm>(EMPTY_FORM);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
+  const [scheduleFilter, setScheduleFilter] = useState<ScheduleFilter>("All");
 
-  const loadMissions = useCallback(async () => {
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<MissionForm>(emptyForm);
+  const [errors, setErrors] = useState<FormErrors>({});
+  const snapshot = useRef("");
+  const formScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const [menu, setMenu] = useState<Mission | null>(null);
+  const [pickingSpecies, setPickingSpecies] = useState(false);
+  const [speciesQuery, setSpeciesQuery] = useState("");
+  const [iosDate, setIosDate] = useState<DateField | null>(null);
+  const insets = useSafeAreaInsets();
+
+  const loadData = useCallback(async () => {
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError) throw userError;
-
-      if (!user) {
-        throw new Error("Please log in to manage missions.");
-      }
-
-      const { data: staffStatus, error: staffError } =
-        await supabase.rpc("is_staff");
-
+      const { data: staff, error: staffError } = await supabase.rpc("is_staff");
       if (staffError) throw staffError;
+      setIsStaff(Boolean(staff));
+      if (!staff) return;
 
-      if (!staffStatus) {
-        throw new Error("You do not have permission to manage missions.");
-      }
-
-      const { data, error } = await supabase
-        .from("missions")
-        .select(
-          "id, title, description, mission_type, target_value, points_reward, token_reward, is_active, start_at, end_at, created_at",
-        )
-        .order("created_at", { ascending: false });
-
+      const [m, s, c] = await Promise.all([
+        supabase
+          .from("missions")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("species")
+          .select("id, common_name, is_published")
+          .order("common_name"),
+        supabase.from("species_categories").select("id, name").order("name"),
+      ]);
+      const error = m.error ?? s.error ?? c.error;
       if (error) throw error;
 
-      setMissions((data ?? []) as Mission[]);
-    } catch (error) {
-      console.error("Failed to load missions:", error);
+      setMissions((m.data ?? []) as Mission[]);
+      setSpecies(s.data ?? []);
+      setCategories(c.data ?? []);
+    } catch (error: any) {
       Alert.alert(
         "Unable to load missions",
-        error instanceof Error ? error.message : "Please try again.",
+        error?.message ?? "Please try again.",
       );
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
-      setLoading(true);
-      loadMissions();
-    }, [loadMissions]),
+      loadData();
+    }, [loadData]),
   );
 
-  const openCreateModal = () => {
-    setEditingMission(null);
-    setForm(EMPTY_FORM);
-    setModalVisible(true);
+  const refresh = async () => {
+    setRefreshing(true);
+    await loadData();
+    setRefreshing(false);
   };
 
-  const openEditModal = (mission: Mission) => {
-    setEditingMission(mission);
-    setForm({
-      title: mission.title,
-      description: mission.description ?? "",
-      target_value: String(mission.target_value),
-      points_reward: String(mission.points_reward),
-      token_reward: String(mission.token_reward),
-      start_at: mission.start_at
-        ? new Date(mission.start_at).toISOString().slice(0, 16)
-        : "",
-      end_at: mission.end_at
-        ? new Date(mission.end_at).toISOString().slice(0, 16)
-        : "",
-    });
-    setModalVisible(true);
-  };
+  const speciesName = (id: string | null) =>
+    species.find((item) => item.id === id)?.common_name ?? "Unknown species";
 
-  const updateForm = (field: keyof MissionForm, value: string) => {
-    setForm((previous) => ({ ...previous, [field]: value }));
-  };
-
-  const parseDate = (value: string, label: string) => {
-    if (!value.trim()) return null;
-
-    const parsed = new Date(value);
-
-    if (Number.isNaN(parsed.getTime())) {
-      throw new Error(`${label} is not a valid date.`);
+  const targetLabel = (m: Mission) => {
+    if (m.mission_type === TYPE.species)
+      return speciesName(m.target_species_id);
+    if (m.mission_type === TYPE.category) {
+      const name = categories.find((c) => c.id === m.target_category_id)?.name;
+      return `${m.target_value} from ${name ?? "unknown category"}`;
     }
-
-    return parsed.toISOString();
+    if (m.mission_type === TYPE.count)
+      return `Collect ${m.target_value} species`;
+    return `${m.mission_type}: ${m.target_value}`;
   };
 
-  const saveMission = async () => {
-    if (!form.title.trim()) {
-      Alert.alert("Missing title", "Please enter a mission title.");
+  const updateField = (field: keyof MissionForm, value: string | boolean) => {
+    setForm((previous) => ({ ...previous, [field]: value }));
+    setErrors((previous) => ({ ...previous, [field]: undefined }));
+  };
+
+  const openForm = (values: MissionForm, id: string | null) => {
+    setEditingId(id);
+    setForm(values);
+    setErrors({});
+    setIosDate(null);
+    snapshot.current = JSON.stringify(values);
+    setShowForm(true);
+  };
+
+  const startEditing = (m: Mission) =>
+    openForm(
+      {
+        title: m.title,
+        description: m.description ?? "",
+        mission_type: m.mission_type,
+        target_value: String(m.target_value),
+        target_species_id: m.target_species_id ?? "",
+        target_category_id: m.target_category_id ?? "",
+        points_reward: String(m.points_reward),
+        token_reward: String(m.token_reward),
+        is_active: m.is_active,
+        start_at: m.start_at ?? "",
+        end_at: m.end_at ?? "",
+      },
+      m.id,
+    );
+
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingId(null);
+    setErrors({});
+    setIosDate(null);
+  };
+
+  const requestCloseForm = () => {
+    if (saving) return;
+    if (JSON.stringify(form) === snapshot.current) {
+      closeForm();
+      return;
+    }
+    Alert.alert("Discard changes?", "Your changes have not been saved.", [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: closeForm },
+    ]);
+  };
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (pickingSpecies) setPickingSpecies(false);
+        else if (menu) setMenu(null);
+        else if (showForm) requestCloseForm();
+        else return false;
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  });
+
+  const pickDate = (field: DateField) => {
+    Keyboard.dismiss();
+    const current = form[field] ? new Date(form[field]) : new Date();
+
+    if (Platform.OS === "ios") {
+      if (!form[field]) updateField(field, current.toISOString());
+      setIosDate(iosDate === field ? null : field);
       return;
     }
 
-    const target = Number(form.target_value);
+    // Android has no combined picker: choose the date, then the time
+    DateTimePickerAndroid.open({
+      value: current,
+      mode: "date",
+      onChange: (event, date) => {
+        if (event.type !== "set" || !date) return;
+        DateTimePickerAndroid.open({
+          value: date,
+          mode: "time",
+          is24Hour: true,
+          onChange: (timeEvent, time) => {
+            if (timeEvent.type === "set" && time)
+              updateField(field, time.toISOString());
+          },
+        });
+      },
+    });
+  };
+
+  const handleSave = async () => {
+    const type = form.mission_type;
+    const isSpecies = type === TYPE.species;
+    const isCategory = type === TYPE.category;
+    const target = isSpecies ? 1 : Number(form.target_value);
     const points = Number(form.points_reward);
     const tokens = Number(form.token_reward);
 
-    if (!Number.isInteger(target) || target < 1) {
-      Alert.alert(
-        "Invalid target",
-        "The collection target must be at least 1.",
-      );
-      return;
+    const next: FormErrors = {};
+    if (!form.title.trim()) next.title = "Enter the mission title.";
+    if (!Number.isInteger(target) || target < 1)
+      next.target_value = "Enter at least 1.";
+    if (isSpecies && !form.target_species_id)
+      next.target_species_id = "Choose a species.";
+    if (isCategory && !form.target_category_id)
+      next.target_category_id = "Choose a category.";
+    if (!Number.isInteger(points) || points < 0)
+      next.points_reward = "Enter 0 or more.";
+    if (!Number.isInteger(tokens) || tokens < 0)
+      next.token_reward = "Enter 0 or more.";
+    if (
+      form.start_at &&
+      form.end_at &&
+      new Date(form.end_at) < new Date(form.start_at)
+    ) {
+      next.end_at = "The end date cannot be earlier than the start date.";
     }
-
-    if (!Number.isInteger(points) || points < 0) {
-      Alert.alert(
-        "Invalid points",
-        "Points must be a whole number of 0 or more.",
-      );
-      return;
-    }
-
-    if (!Number.isInteger(tokens) || tokens < 0) {
-      Alert.alert(
-        "Invalid tokens",
-        "Tokens must be a whole number of 0 or more.",
-      );
-      return;
-    }
-
-    let startDate: string | null;
-    let endDate: string | null;
-
-    try {
-      startDate = parseDate(form.start_at, "Start date");
-      endDate = parseDate(form.end_at, "End date");
-
-      if (
-        startDate &&
-        endDate &&
-        new Date(endDate).getTime() < new Date(startDate).getTime()
-      ) {
-        throw new Error("The end date cannot be earlier than the start date.");
-      }
-    } catch (error) {
-      Alert.alert(
-        "Invalid date",
-        error instanceof Error ? error.message : "Please check the dates.",
-      );
+    setErrors(next);
+    if (Object.keys(next).length > 0) {
+      if (next.title) formScroll.current?.scrollTo({ y: 0, animated: true });
       return;
     }
 
     setSaving(true);
+    const payload = {
+      title: form.title.trim(),
+      description: form.description.trim() || null,
+      mission_type: type,
+      target_value: target,
+      target_species_id: isSpecies ? form.target_species_id : null,
+      target_category_id: isCategory ? form.target_category_id : null,
+      points_reward: points,
+      token_reward: tokens,
+      is_active: form.is_active,
+      start_at: form.start_at || null,
+      end_at: form.end_at || null,
+    };
+    const { error } = editingId
+      ? await supabase.from("missions").update(payload).eq("id", editingId)
+      : await supabase.from("missions").insert(payload);
+    setSaving(false);
 
-    try {
-      const missionData = {
-        title: form.title.trim(),
-        description: form.description.trim() || null,
-        mission_type: "collect_species_count",
-        target_value: target,
-        points_reward: points,
-        token_reward: tokens,
-        start_at: startDate,
-        end_at: endDate,
-      };
-
-      const result = editingMission
-        ? await supabase
-            .from("missions")
-            .update(missionData)
-            .eq("id", editingMission.id)
-        : await supabase.from("missions").insert(missionData);
-
-      if (result.error) throw result.error;
-
-      setModalVisible(false);
-      setEditingMission(null);
-      setForm(EMPTY_FORM);
-
-      await loadMissions();
-
-      Alert.alert(
-        "Success",
-        editingMission
-          ? "Mission updated successfully."
-          : "Mission created successfully.",
-      );
-    } catch (error) {
-      console.error("Failed to save mission:", error);
-      Alert.alert(
-        "Save failed",
-        error instanceof Error ? error.message : "Unable to save this mission.",
-      );
-    } finally {
-      setSaving(false);
+    if (error) {
+      Alert.alert("Save failed", error.message);
+      return;
     }
+    Alert.alert("Success", editingId ? "Mission updated." : "Mission created.");
+    closeForm();
+    await loadData();
   };
 
-  const toggleMissionStatus = (mission: Mission) => {
-    const nextStatus = !mission.is_active;
-
+  const confirmToggle = (m: Mission) => {
+    const action = m.is_active ? "Deactivate" : "Activate";
+    setMenu(null);
     Alert.alert(
-      nextStatus ? "Activate mission?" : "Deactivate mission?",
-      nextStatus
-        ? "Visitors will be able to access this mission when it is within its scheduled dates."
-        : "This mission will no longer be available to visitors. Existing progress will be preserved.",
+      `${action} mission?`,
+      m.is_active
+        ? "This mission will no longer be available to visitors. Existing progress will be preserved."
+        : "Visitors will be able to access this mission within its scheduled dates.",
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: nextStatus ? "Activate" : "Deactivate",
+          text: action,
           onPress: async () => {
-            setUpdatingId(mission.id);
-
-            try {
-              const { error } = await supabase
-                .from("missions")
-                .update({ is_active: nextStatus })
-                .eq("id", mission.id);
-
-              if (error) throw error;
-
-              await loadMissions();
-            } catch (error) {
-              console.error("Failed to update mission status:", error);
-              Alert.alert(
-                "Update failed",
-                error instanceof Error
-                  ? error.message
-                  : "Unable to update mission status.",
-              );
-            } finally {
-              setUpdatingId(null);
-            }
+            const { error } = await supabase
+              .from("missions")
+              .update({ is_active: !m.is_active })
+              .eq("id", m.id);
+            if (error) Alert.alert("Update failed", error.message);
+            else await loadData();
           },
         },
       ],
     );
   };
 
-  const getScheduleLabel = (mission: Mission) => {
-    if (mission.start_at && mission.end_at) {
-      return `${new Date(mission.start_at).toLocaleDateString()} – ${new Date(mission.end_at).toLocaleDateString()}`;
-    }
-
-    if (mission.start_at) {
-      return `Starts ${new Date(mission.start_at).toLocaleDateString()}`;
-    }
-
-    if (mission.end_at) {
-      return `Ends ${new Date(mission.end_at).toLocaleDateString()}`;
-    }
-
-    return "No date restrictions";
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)");
   };
 
-  const activeCount = missions.filter((mission) => mission.is_active).length;
+  const query = search.trim().toLowerCase();
+  const visible = missions.filter(
+    (m) =>
+      (statusFilter === "All" || m.is_active === (statusFilter === "Active")) &&
+      (scheduleFilter === "All" || scheduleOf(m) === scheduleFilter) &&
+      m.title.toLowerCase().includes(query),
+  );
 
-  if (loading) {
+  const dateField = (field: DateField, label: string) => (
+    <View>
+      <SelectField
+        label={label}
+        value={form[field] ? new Date(form[field]).toLocaleString() : ""}
+        onPress={() => pickDate(field)}
+        error={errors[field]}
+      />
+      {Platform.OS === "ios" && iosDate === field && form[field] ? (
+        <DateTimePicker
+          value={new Date(form[field])}
+          mode="datetime"
+          display="inline"
+          themeVariant="light"
+          accentColor={C.teal}
+          onChange={(_, date) => date && updateField(field, date.toISOString())}
+        />
+      ) : null}
+      {form[field] ? (
+        <TouchableOpacity
+          style={styles.removeButton}
+          onPress={() => {
+            updateField(field, "");
+            setIosDate(null);
+          }}
+        >
+          <Text style={styles.removeText}>Clear {label.toLowerCase()}</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+
+  if (loading || !isStaff) {
     return (
       <SafeAreaView style={styles.safe}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={C.teal} />
-          <Text style={styles.mutedText}>Loading missions...</Text>
+        <Stack.Screen options={{ headerShown: false }} />
+        <StatusBar style="dark" />
+        <Header title="Mission Management" onBack={goBack} />
+        <View style={styles.center}>
+          {loading ? (
+            <ActivityIndicator size="large" color={C.teal} />
+          ) : (
+            <>
+              <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
+              <Text style={styles.emptyTitle}>Access Denied</Text>
+              <Text style={styles.muted}>
+                You do not have permission to manage missions.
+              </Text>
+            </>
+          )}
         </View>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView
-        style={styles.page}
-        contentContainerStyle={styles.content}
-        refreshControl={undefined}
-      >
-        <View style={styles.header}>
-          <Text style={styles.eyebrow}>STAFF DASHBOARD</Text>
-          <Text style={styles.title}>Mission Management</Text>
-          <Text style={styles.subtitle}>
-            Create missions and manage visitor challenges and rewards.
-          </Text>
-        </View>
+    <View style={styles.flex}>
+      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+        <Stack.Screen
+          options={{ headerShown: false, gestureEnabled: !showForm }}
+        />
+        <StatusBar style="dark" />
+        <View style={styles.screen}>
+          <Header title="Mission Management" onBack={goBack}>
+            <TouchableOpacity
+              style={styles.addButton}
+              onPress={() => openForm(emptyForm, null)}
+              accessibilityRole="button"
+              accessibilityLabel="Add new mission"
+            >
+              <Ionicons name="add" size={18} color={C.white} />
+              <Text style={styles.buttonText}>Add</Text>
+            </TouchableOpacity>
+          </Header>
 
-        <View style={styles.summaryRow}>
-          <View style={styles.summaryCard}>
-            <Text style={styles.summaryLabel}>TOTAL MISSIONS</Text>
-            <Text style={styles.summaryValue}>{missions.length}</Text>
+          <View style={styles.toolbar}>
+            <View style={styles.searchBox}>
+              <Ionicons name="search-outline" size={19} color={C.muted} />
+              <TextInput
+                style={styles.searchInput}
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search mission title"
+                placeholderTextColor={C.muted}
+                autoCorrect={false}
+              />
+              {search.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => setSearch("")}
+                  hitSlop={12}
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons name="close-circle" size={19} color={C.muted} />
+                </TouchableOpacity>
+              )}
+            </View>
+            <Segmented
+              options={["All", "Active", "Inactive"] as StatusFilter[]}
+              selected={statusFilter}
+              onSelect={setStatusFilter}
+            />
+            <Segmented
+              options={
+                ["All", "Upcoming", "Ongoing", "Ended"] as ScheduleFilter[]
+              }
+              selected={scheduleFilter}
+              onSelect={setScheduleFilter}
+            />
           </View>
-          <View style={styles.summaryCard}>
-            <Text style={styles.summaryLabel}>ACTIVE MISSIONS</Text>
-            <Text style={styles.summaryValue}>{activeCount}</Text>
-          </View>
-        </View>
 
-        <View style={styles.sectionHeader}>
-          <View>
-            <Text style={styles.sectionTitle}>All Missions</Text>
-            <Text style={styles.sectionSubtitle}>
-              Manage visitor collection challenges.
-            </Text>
-          </View>
-
-          <TouchableOpacity style={styles.addButton} onPress={openCreateModal}>
-            <Text style={styles.addButtonText}>+ Create</Text>
-          </TouchableOpacity>
-        </View>
-
-        {missions.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyIcon}>🎯</Text>
-            <Text style={styles.cardTitle}>No missions created</Text>
-            <Text style={styles.mutedText}>
-              Create your first mission for zoo visitors.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.list}>
-            {missions.map((mission) => (
-              <View key={mission.id} style={styles.missionCard}>
-                <View style={styles.cardTop}>
-                  <View style={styles.missionIcon}>
-                    <Text style={styles.missionIconText}>🎯</Text>
-                  </View>
-
-                  <View style={styles.cardHeading}>
-                    <Text style={styles.cardTitle}>{mission.title}</Text>
-                    <Text style={styles.description}>
-                      {mission.description || "No description provided."}
-                    </Text>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.statusBadge,
-                      mission.is_active
-                        ? styles.activeBadge
-                        : styles.inactiveBadge,
-                    ]}
-                  >
-                    <Text
+          <FlatList
+            data={visible}
+            keyExtractor={(m) => m.id}
+            contentContainerStyle={[
+              styles.list,
+              { paddingBottom: insets.bottom + 24 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                tintColor={C.teal}
+                colors={[C.teal]}
+              />
+            }
+            ListEmptyComponent={
+              <View style={styles.empty}>
+                <Ionicons name="flag-outline" size={40} color={C.muted} />
+                <Text style={styles.emptyTitle}>
+                  {missions.length === 0 ? "No missions yet" : "No matches"}
+                </Text>
+                <Text style={styles.muted}>
+                  {missions.length === 0
+                    ? "Tap Add to create the first mission."
+                    : "Try another title or filter."}
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                style={styles.card}
+                onPress={() => startEditing(item)}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${item.title}`}
+              >
+                <View style={[styles.thumbnail, styles.thumbnailEmpty]}>
+                  <Ionicons name="flag-outline" size={24} color={C.teal} />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  <Text style={styles.subtitle} numberOfLines={1}>
+                    {targetLabel(item)}
+                  </Text>
+                  <Text style={styles.subtitle}>
+                    {item.points_reward} points, {item.token_reward} tokens
+                  </Text>
+                  <View style={styles.metaRow}>
+                    <View
                       style={[
-                        styles.statusText,
-                        mission.is_active
-                          ? styles.activeText
-                          : styles.inactiveText,
+                        styles.badge,
+                        item.is_active && styles.badgeActive,
                       ]}
                     >
-                      {mission.is_active ? "ACTIVE" : "INACTIVE"}
+                      <Text
+                        style={[
+                          styles.badgeText,
+                          item.is_active && styles.badgeTextActive,
+                        ]}
+                      >
+                        {item.is_active ? "Active" : "Inactive"}
+                      </Text>
+                    </View>
+                    <Text style={styles.meta} numberOfLines={1}>
+                      {scheduleLabel(item)}
                     </Text>
                   </View>
                 </View>
+                <TouchableOpacity
+                  style={styles.iconButton}
+                  onPress={() => setMenu(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`More actions for ${item.title}`}
+                >
+                  <Ionicons
+                    name="ellipsis-horizontal"
+                    size={22}
+                    color={C.textSoft}
+                  />
+                </TouchableOpacity>
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      </SafeAreaView>
 
-                <View style={styles.detailsBox}>
-                  <Text style={styles.detailText}>
-                    🎯 Collect {mission.target_value} species
-                  </Text>
-                  <Text style={styles.detailText}>
-                    ⭐ {mission.points_reward} points
-                  </Text>
-                  <Text style={styles.detailText}>
-                    🟠 {mission.token_reward} tokens
-                  </Text>
-                </View>
+      {showForm && (
+        <SafeAreaView
+          style={styles.overlayFill}
+          edges={["top", "left", "right"]}
+        >
+          <Header
+            title={editingId ? "Edit Mission" : "Add Mission"}
+            onBack={requestCloseForm}
+            icon="close"
+          />
+          <KeyboardAvoidingView
+            style={styles.screen}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+          >
+            <ScrollView
+              ref={formScroll}
+              contentContainerStyle={styles.formContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Section title="Basics">
+                <Field
+                  label="Mission Title *"
+                  value={form.title}
+                  onChange={(v) => updateField("title", v)}
+                  error={errors.title}
+                />
+                <Field
+                  label="Description"
+                  value={form.description}
+                  onChange={(v) => updateField("description", v)}
+                  multiline
+                />
+              </Section>
 
-                <Text style={styles.scheduleText}>
-                  {getScheduleLabel(mission)}
-                </Text>
-
-                <View style={styles.actions}>
-                  <TouchableOpacity
-                    style={styles.editButton}
-                    onPress={() => openEditModal(mission)}
-                  >
-                    <Text style={styles.editButtonText}>Edit Mission</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[
-                      styles.statusButton,
-                      mission.is_active
-                        ? styles.deactivateButton
-                        : styles.activateButton,
-                    ]}
-                    disabled={updatingId === mission.id}
-                    onPress={() => toggleMissionStatus(mission)}
-                  >
-                    {updatingId === mission.id ? (
-                      <ActivityIndicator color={C.white} size="small" />
-                    ) : (
-                      <Text style={styles.statusButtonText}>
-                        {mission.is_active ? "Deactivate" : "Activate"}
+              <Section title="Target">
+                <Chips
+                  options={MISSION_TYPES}
+                  selected={form.mission_type}
+                  onSelect={(type) => {
+                    if (type === form.mission_type) return;
+                    setForm((previous) => ({
+                      ...previous,
+                      mission_type: type,
+                      target_value: "1",
+                      target_species_id: "",
+                      target_category_id: "",
+                    }));
+                    setErrors((previous) => ({ title: previous.title }));
+                  }}
+                />
+                {form.mission_type === TYPE.species && (
+                  <SelectField
+                    label="Species *"
+                    value={
+                      form.target_species_id
+                        ? speciesName(form.target_species_id)
+                        : ""
+                    }
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setSpeciesQuery("");
+                      setPickingSpecies(true);
+                    }}
+                    error={errors.target_species_id}
+                  />
+                )}
+                {form.mission_type === TYPE.category && (
+                  <View style={styles.field}>
+                    <Text style={styles.label}>Category *</Text>
+                    <Chips
+                      options={categories.map((c) => ({
+                        value: c.id,
+                        label: c.name,
+                      }))}
+                      selected={form.target_category_id}
+                      onSelect={(id) => updateField("target_category_id", id)}
+                    />
+                    {errors.target_category_id && (
+                      <Text style={styles.errorText}>
+                        {errors.target_category_id}
                       </Text>
                     )}
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ))}
-          </View>
-        )}
-      </ScrollView>
-
-      <Modal
-        visible={modalVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => {
-          if (!saving) {
-            setModalVisible(false);
-          }
-        }}
-      >
-        <KeyboardAvoidingView
-          style={styles.modalOverlay}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>
-                  {editingMission ? "Edit Mission" : "Create Mission"}
-                </Text>
-                <Text style={styles.modalSubtitle}>
-                  Configure the visitor collection challenge.
-                </Text>
-              </View>
-
-              <TouchableOpacity
-                onPress={() => !saving && setModalVisible(false)}
-                disabled={saving}
-              >
-                <Text style={styles.closeButton}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.formContent}
-            >
-              <Text style={styles.inputLabel}>Mission Title *</Text>
-              <TextInput
-                style={styles.input}
-                value={form.title}
-                onChangeText={(value) => updateForm("title", value)}
-                placeholder="e.g. Animal Explorer"
-                placeholderTextColor={C.muted}
-                maxLength={100}
-              />
-
-              <Text style={styles.inputLabel}>Description</Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                value={form.description}
-                onChangeText={(value) => updateForm("description", value)}
-                placeholder="Describe what visitors need to do..."
-                placeholderTextColor={C.muted}
-                multiline
-                textAlignVertical="top"
-                maxLength={500}
-              />
-
-              <View style={styles.infoBox}>
-                <Text style={styles.infoTitle}>Mission Type</Text>
-                <Text style={styles.infoText}>
-                  Collect Species Count — visitors complete this mission by
-                  collecting the required number of different animal species.
-                </Text>
-              </View>
-
-              <Text style={styles.inputLabel}>Species Collection Target *</Text>
-              <TextInput
-                style={styles.input}
-                value={form.target_value}
-                onChangeText={(value) =>
-                  updateForm("target_value", value.replace(/[^0-9]/g, ""))
-                }
-                keyboardType="number-pad"
-                placeholder="e.g. 5"
-                placeholderTextColor={C.muted}
-              />
-
-              <View style={styles.twoColumns}>
-                <View style={styles.column}>
-                  <Text style={styles.inputLabel}>Points Reward</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={form.points_reward}
-                    onChangeText={(value) =>
-                      updateForm("points_reward", value.replace(/[^0-9]/g, ""))
-                    }
-                    keyboardType="number-pad"
-                    placeholder="0"
-                    placeholderTextColor={C.muted}
-                  />
-                </View>
-
-                <View style={styles.column}>
-                  <Text style={styles.inputLabel}>Token Reward</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={form.token_reward}
-                    onChangeText={(value) =>
-                      updateForm("token_reward", value.replace(/[^0-9]/g, ""))
-                    }
-                    keyboardType="number-pad"
-                    placeholder="0"
-                    placeholderTextColor={C.muted}
-                  />
-                </View>
-              </View>
-
-              <Text style={styles.inputLabel}>Start Date (Optional)</Text>
-              <TextInput
-                style={styles.input}
-                value={form.start_at}
-                onChangeText={(value) => updateForm("start_at", value)}
-                placeholder="YYYY-MM-DDTHH:mm"
-                placeholderTextColor={C.muted}
-                autoCapitalize="none"
-              />
-
-              <Text style={styles.inputLabel}>End Date (Optional)</Text>
-              <TextInput
-                style={styles.input}
-                value={form.end_at}
-                onChangeText={(value) => updateForm("end_at", value)}
-                placeholder="YYYY-MM-DDTHH:mm"
-                placeholderTextColor={C.muted}
-                autoCapitalize="none"
-              />
-
-              <Text style={styles.dateHint}>
-                Use 24-hour format, for example 2026-12-31T23:59. Dates are
-                interpreted using your device's local timezone.
-              </Text>
-
-              <TouchableOpacity
-                style={[styles.saveButton, saving && styles.disabledButton]}
-                disabled={saving}
-                onPress={saveMission}
-              >
-                {saving ? (
-                  <ActivityIndicator color={C.white} />
-                ) : (
-                  <Text style={styles.saveButtonText}>
-                    {editingMission ? "Save Changes" : "Create Mission"}
-                  </Text>
+                  </View>
                 )}
-              </TouchableOpacity>
+                {form.mission_type !== TYPE.species && (
+                  <Field
+                    label="Species to Collect *"
+                    value={form.target_value}
+                    onChange={(v) =>
+                      updateField("target_value", v.replace(/[^0-9]/g, ""))
+                    }
+                    error={errors.target_value}
+                    numeric
+                  />
+                )}
+              </Section>
 
-              <TouchableOpacity
-                style={styles.cancelButton}
-                disabled={saving}
-                onPress={() => setModalVisible(false)}
-              >
-                <Text style={styles.cancelButtonText}>Cancel</Text>
-              </TouchableOpacity>
+              <Section title="Rewards">
+                <Field
+                  label="Points Reward"
+                  value={form.points_reward}
+                  onChange={(v) =>
+                    updateField("points_reward", v.replace(/[^0-9]/g, ""))
+                  }
+                  error={errors.points_reward}
+                  numeric
+                />
+                <Field
+                  label="Token Reward"
+                  value={form.token_reward}
+                  onChange={(v) =>
+                    updateField("token_reward", v.replace(/[^0-9]/g, ""))
+                  }
+                  error={errors.token_reward}
+                  numeric
+                />
+              </Section>
+
+              <Section title="Schedule">
+                <Text style={[styles.muted, styles.field]}>
+                  Optional. Times use this device's time zone.
+                </Text>
+                {dateField("start_at", "Start Date")}
+                {dateField("end_at", "End Date")}
+              </Section>
+
+              <Section title="Visibility">
+                <View style={styles.row}>
+                  <View style={styles.flex}>
+                    <Text style={styles.label}>Active Mission</Text>
+                    <Text style={styles.muted}>
+                      Visitors can access it within its scheduled dates.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={form.is_active}
+                    onValueChange={(v) => updateField("is_active", v)}
+                    trackColor={{ true: C.teal }}
+                  />
+                </View>
+              </Section>
             </ScrollView>
+
+            <View
+              style={[
+                styles.footer,
+                { paddingBottom: Math.max(insets.bottom, 14) },
+              ]}
+            >
+              {Object.values(errors).some(Boolean) && (
+                <Text style={styles.footerError}>
+                  Fix the highlighted fields.
+                </Text>
+              )}
+              <View style={styles.footerButtons}>
+                <TouchableOpacity
+                  style={styles.secondary}
+                  onPress={requestCloseForm}
+                  disabled={saving}
+                >
+                  <Text style={styles.secondaryText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.primary,
+                    styles.flex,
+                    saving && styles.disabled,
+                  ]}
+                  onPress={handleSave}
+                  disabled={saving}
+                >
+                  <Text style={styles.buttonText}>
+                    {saving ? "Saving..." : "Save Mission"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      )}
+
+      {pickingSpecies && (
+        <KeyboardAvoidingView
+          style={[styles.overlayFill, styles.dim]}
+          behavior="padding"
+        >
+          <Pressable
+            style={styles.flex}
+            onPress={() => setPickingSpecies(false)}
+            accessibilityLabel="Close"
+          />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <Text style={styles.sheetTitle}>Select species</Text>
+            <TextInput
+              style={styles.input}
+              value={speciesQuery}
+              onChangeText={setSpeciesQuery}
+              placeholder="Search by common name"
+              placeholderTextColor={C.muted}
+              autoCorrect={false}
+            />
+            <FlatList
+              style={styles.results}
+              data={species.filter((s) =>
+                s.common_name
+                  .toLowerCase()
+                  .includes(speciesQuery.trim().toLowerCase()),
+              )}
+              keyExtractor={(s) => s.id}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                <Text style={styles.muted}>No species found.</Text>
+              }
+              renderItem={({ item }) => (
+                <MenuItem
+                  icon={
+                    item.id === form.target_species_id
+                      ? "checkmark-circle"
+                      : "paw-outline"
+                  }
+                  label={
+                    item.is_published
+                      ? item.common_name
+                      : `${item.common_name} (Unpublished)`
+                  }
+                  onPress={() => {
+                    updateField("target_species_id", item.id);
+                    setPickingSpecies(false);
+                  }}
+                />
+              )}
+            />
+            <TouchableOpacity
+              style={[styles.secondary, styles.spaced]}
+              onPress={() => setPickingSpecies(false)}
+            >
+              <Text style={styles.secondaryText}>Close</Text>
+            </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+      )}
+
+      {menu && (
+        <View style={[styles.overlayFill, styles.dim]}>
+          <Pressable
+            style={styles.flex}
+            onPress={() => setMenu(null)}
+            accessibilityLabel="Close menu"
+          />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <Text style={styles.sheetTitle} numberOfLines={1}>
+              {menu.title}
+            </Text>
+            <MenuItem
+              icon="create-outline"
+              label="Edit details"
+              onPress={() => {
+                setMenu(null);
+                startEditing(menu);
+              }}
+            />
+            <MenuItem
+              icon={
+                menu.is_active ? "pause-circle-outline" : "play-circle-outline"
+              }
+              label={menu.is_active ? "Deactivate" : "Activate"}
+              destructive={menu.is_active}
+              onPress={() => confirmToggle(menu)}
+            />
+            <TouchableOpacity
+              style={[styles.secondary, styles.spaced]}
+              onPress={() => setMenu(null)}
+            >
+              <Text style={styles.secondaryText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Header({
+  title,
+  onBack,
+  icon = "chevron-back",
+  children,
+}: {
+  title: string;
+  onBack: () => void;
+  icon?: "chevron-back" | "close";
+  children?: ReactNode;
+}) {
+  return (
+    <View style={styles.header}>
+      <TouchableOpacity
+        style={styles.iconButton}
+        onPress={onBack}
+        accessibilityRole="button"
+        accessibilityLabel={icon === "close" ? "Close" : "Go back"}
+      >
+        <Ionicons name={icon} size={24} color={C.text} />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle} numberOfLines={1}>
+        {title}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+function Segmented<T extends string>({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: T[];
+  selected: T;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    <View style={styles.segmented}>
+      {options.map((option) => {
+        const active = option === selected;
+        return (
+          <TouchableOpacity
+            key={option}
+            style={[styles.segment, active && styles.segmentActive]}
+            onPress={() => onSelect(option)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            <Text
+              style={[styles.segmentText, active && styles.segmentTextActive]}
+            >
+              {option}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+function Chips({
+  options,
+  selected,
+  onSelect,
+  wrap = true,
+}: {
+  options: { label: string; value: string }[];
+  selected: string;
+  onSelect: (value: string) => void;
+  wrap?: boolean;
+}) {
+  return (
+    <View
+      style={[styles.chipRow, !wrap && { flexWrap: "nowrap", marginBottom: 0 }]}
+    >
+      {options.map((option) => {
+        const active = option.value === selected;
+        return (
+          <TouchableOpacity
+            key={option.value}
+            style={[styles.chip, active && styles.chipSelected]}
+            onPress={() => onSelect(option.value)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            <Text style={[styles.chipText, active && styles.chipTextSelected]}>
+              {option.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+function SelectField({
+  label,
+  value,
+  onPress,
+  error,
+}: {
+  label: string;
+  value: string;
+  onPress: () => void;
+  error?: string;
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TouchableOpacity
+        style={[styles.input, styles.row, error ? styles.inputError : null]}
+        onPress={onPress}
+        accessibilityRole="button"
+      >
+        <Text style={[styles.flex, { color: value ? C.text : C.muted }]}>
+          {value || "Select"}
+        </Text>
+        <Ionicons name="chevron-down" size={18} color={C.teal} />
+      </TouchableOpacity>
+      {error && <Text style={styles.errorText}>{error}</Text>}
+    </View>
+  );
+}
+
+function MenuItem({
+  icon,
+  label,
+  destructive = false,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  destructive?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={styles.menuItem}
+      onPress={onPress}
+      accessibilityRole="button"
+    >
+      <Ionicons name={icon} size={22} color={destructive ? C.red : C.teal} />
+      <Text style={[styles.menuItemText, destructive && { color: C.red }]}>
+        {label}
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  multiline = false,
+  numeric = false,
+  error,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  multiline?: boolean;
+  numeric?: boolean;
+  error?: string;
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        style={[
+          styles.input,
+          multiline && styles.multiline,
+          error ? styles.inputError : null,
+        ]}
+        value={value}
+        onChangeText={onChange}
+        multiline={multiline}
+        keyboardType={numeric ? "numeric" : "default"}
+        textAlignVertical={multiline ? "top" : "center"}
+        placeholder={`Enter ${label.replace(" *", "").toLowerCase()}`}
+        placeholderTextColor={C.muted}
+      />
+      {error && <Text style={styles.errorText}>{error}</Text>}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: {
+  safe: { flex: 1, backgroundColor: C.white },
+  screen: { flex: 1, backgroundColor: C.bg },
+  flex: { flex: 1 },
+  center: {
     flex: 1,
-    backgroundColor: C.background,
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 10,
+    padding: 25,
+    backgroundColor: C.bg,
   },
-  page: {
+  muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
+
+  header: {
+    height: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    backgroundColor: C.white,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  headerTitle: {
     flex: 1,
+    fontSize: 18,
+    fontWeight: "800",
+    color: C.text,
+    marginLeft: 4,
   },
-  content: {
-    paddingBottom: 35,
-  },
-  loadingContainer: {
-    flex: 1,
+  iconButton: {
+    width: 44,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
-    gap: 12,
-  },
-  header: {
-    backgroundColor: C.teal,
-    paddingHorizontal: 22,
-    paddingTop: 22,
-    paddingBottom: 30,
-  },
-  eyebrow: {
-    color: "rgba(255,255,255,0.8)",
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1,
-  },
-  title: {
-    color: C.white,
-    fontSize: 27,
-    fontWeight: "900",
-    marginTop: 7,
-  },
-  subtitle: {
-    color: C.white,
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 6,
-  },
-  summaryRow: {
-    flexDirection: "row",
-    gap: 12,
-    paddingHorizontal: 20,
-    marginTop: 18,
-  },
-  summaryCard: {
-    flex: 1,
-    backgroundColor: C.white,
-    borderRadius: 15,
-    padding: 17,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  summaryLabel: {
-    color: C.muted,
-    fontSize: 10,
-    fontWeight: "800",
-  },
-  summaryValue: {
-    color: C.text,
-    fontSize: 25,
-    fontWeight: "900",
-    marginTop: 6,
-  },
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 20,
-    marginTop: 26,
-    marginBottom: 15,
-  },
-  sectionTitle: {
-    color: C.text,
-    fontSize: 19,
-    fontWeight: "900",
-  },
-  sectionSubtitle: {
-    color: C.muted,
-    fontSize: 12,
-    marginTop: 4,
   },
   addButton: {
+    height: 38,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 14,
+    marginRight: 8,
+    borderRadius: 9,
     backgroundColor: C.teal,
-    paddingHorizontal: 15,
-    paddingVertical: 11,
-    borderRadius: 10,
   },
-  addButtonText: {
-    color: C.white,
-    fontSize: 13,
-    fontWeight: "800",
-  },
-  list: {
-    paddingHorizontal: 20,
-    gap: 14,
-  },
-  missionCard: {
+  buttonText: { color: C.white, fontWeight: "800" },
+
+  toolbar: { padding: 16, paddingBottom: 8, gap: 10 },
+  searchBox: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingHorizontal: 13,
     backgroundColor: C.white,
-    borderRadius: 17,
-    padding: 17,
     borderWidth: 1,
     borderColor: C.border,
+    borderRadius: 10,
   },
-  cardTop: {
+  searchInput: { flex: 1, fontSize: 14, color: C.text, paddingVertical: 0 },
+  segmented: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 11,
+    padding: 3,
+    borderRadius: 10,
+    backgroundColor: C.border,
   },
-  missionIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 12,
-    backgroundColor: "#E9F1F0",
+  segment: {
+    flex: 1,
+    height: 34,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
   },
-  missionIconText: {
-    fontSize: 22,
-  },
-  cardHeading: {
-    flex: 1,
-  },
-  cardTitle: {
-    color: C.text,
-    fontSize: 15,
-    fontWeight: "800",
-  },
-  description: {
-    color: C.muted,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 4,
-  },
-  statusBadge: {
-    borderRadius: 20,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-  },
-  activeBadge: {
-    backgroundColor: "#E6F4EA",
-  },
-  inactiveBadge: {
-    backgroundColor: "#F1F2F2",
-  },
-  statusText: {
-    fontSize: 9,
-    fontWeight: "900",
-  },
-  activeText: {
-    color: C.green,
-  },
-  inactiveText: {
-    color: C.muted,
-  },
-  detailsBox: {
-    backgroundColor: "#F7F9F8",
-    borderRadius: 11,
+  segmentActive: { backgroundColor: C.white },
+  segmentText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  segmentTextActive: { color: C.teal, fontWeight: "800" },
+
+  list: { padding: 16, paddingTop: 8 },
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
     padding: 12,
-    marginTop: 16,
-    gap: 8,
-  },
-  detailText: {
-    color: C.text,
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  scheduleText: {
-    color: C.muted,
-    fontSize: 11,
-    marginTop: 12,
-  },
-  actions: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 16,
-  },
-  editButton: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: C.teal,
-    borderRadius: 10,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  editButtonText: {
-    color: C.teal,
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  statusButton: {
-    flex: 1,
-    borderRadius: 10,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  activateButton: {
-    backgroundColor: C.green,
-  },
-  deactivateButton: {
-    backgroundColor: C.orange,
-  },
-  statusButtonText: {
-    color: C.white,
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  emptyCard: {
+    paddingRight: 4,
+    marginBottom: 10,
     backgroundColor: C.white,
-    borderRadius: 17,
-    padding: 30,
-    marginHorizontal: 20,
-    alignItems: "center",
-    gap: 10,
-  },
-  emptyIcon: {
-    fontSize: 38,
-  },
-  mutedText: {
-    color: C.muted,
-    fontSize: 13,
-    textAlign: "center",
-    lineHeight: 19,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.45)",
-    justifyContent: "flex-end",
-  },
-  modalCard: {
-    backgroundColor: C.background,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    maxHeight: "92%",
-    paddingTop: 22,
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    paddingHorizontal: 22,
-    paddingBottom: 18,
-  },
-  modalTitle: {
-    color: C.text,
-    fontSize: 21,
-    fontWeight: "900",
-  },
-  modalSubtitle: {
-    color: C.muted,
-    fontSize: 12,
-    marginTop: 5,
-  },
-  closeButton: {
-    color: C.muted,
-    fontSize: 22,
-    fontWeight: "700",
-    paddingHorizontal: 5,
-  },
-  formContent: {
-    paddingHorizontal: 22,
-    paddingBottom: 35,
-  },
-  inputLabel: {
-    color: C.text,
-    fontSize: 12,
-    fontWeight: "800",
-    marginBottom: 7,
-    marginTop: 14,
-  },
-  input: {
-    backgroundColor: C.white,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: C.border,
+  },
+  thumbnail: {
+    width: 64,
+    height: 64,
     borderRadius: 10,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
+    backgroundColor: C.chip,
+  },
+  thumbnailEmpty: { alignItems: "center", justifyContent: "center" },
+  name: { fontSize: 15, fontWeight: "800", color: C.text },
+  subtitle: { fontSize: 12, color: C.muted, marginTop: 2 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 7 },
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: C.amberPale,
+  },
+  badgeActive: { backgroundColor: C.greenPale },
+  badgeText: { fontSize: 10, fontWeight: "800", color: C.amber },
+  badgeTextActive: { color: C.green },
+  meta: { flexShrink: 1, fontSize: 11, color: C.textSoft },
+  empty: { alignItems: "center", paddingTop: 60, gap: 6 },
+  emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
+
+  overlayFill: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: C.white,
+  },
+  dim: { backgroundColor: C.overlay },
+  formContent: { padding: 16, paddingBottom: 30 },
+  section: {
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+    padding: 16,
+    marginBottom: 14,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: "800",
     color: C.text,
-    fontSize: 13,
+    marginBottom: 14,
   },
-  textArea: {
-    minHeight: 85,
-  },
-  infoBox: {
-    backgroundColor: "#E9F1F0",
-    borderRadius: 11,
-    padding: 13,
-    marginTop: 17,
-  },
-  infoTitle: {
-    color: C.teal,
-    fontSize: 12,
-    fontWeight: "900",
-  },
-  infoText: {
-    color: C.text,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 5,
-  },
-  twoColumns: {
-    flexDirection: "row",
-    gap: 12,
-  },
-  column: {
-    flex: 1,
-  },
-  dateHint: {
-    color: C.muted,
-    fontSize: 11,
-    lineHeight: 17,
-    marginTop: 9,
-  },
-  saveButton: {
-    backgroundColor: C.teal,
-    borderRadius: 11,
-    paddingVertical: 14,
-    alignItems: "center",
-    marginTop: 23,
-  },
-  saveButtonText: {
-    color: C.white,
+  field: { marginBottom: 14 },
+  label: { fontSize: 13, fontWeight: "700", color: C.text, marginBottom: 7 },
+  input: {
+    borderWidth: 1,
+    borderColor: C.border,
+    backgroundColor: C.white,
+    borderRadius: 10,
+    padding: 12,
     fontSize: 14,
-    fontWeight: "900",
+    color: C.text,
   },
-  disabledButton: {
-    opacity: 0.6,
+  inputError: { borderColor: C.red, backgroundColor: C.redPale },
+  errorText: { color: C.red, fontSize: 12, marginTop: 5 },
+  multiline: { height: 110 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  chip: {
+    minHeight: 38,
+    justifyContent: "center",
+    paddingHorizontal: 13,
+    borderRadius: 19,
+    backgroundColor: C.chip,
+    borderWidth: 1,
+    borderColor: C.border,
   },
-  cancelButton: {
+  chipSelected: { backgroundColor: C.teal, borderColor: C.teal },
+  chipText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  chipTextSelected: { color: C.white },
+  preview: {
+    width: "100%",
+    aspectRatio: 1,
+    borderRadius: 10,
+    marginBottom: 10,
+    backgroundColor: C.chip,
+  },
+  outlineButton: {
+    height: 46,
+    flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 14,
-    marginTop: 5,
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: C.teal,
   },
-  cancelButtonText: {
-    color: C.muted,
-    fontSize: 13,
-    fontWeight: "700",
+  outlineButtonText: { color: C.teal, fontWeight: "800" },
+  removeButton: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 8,
+  },
+  removeText: { color: C.red, fontWeight: "800" },
+  row: { flexDirection: "row", alignItems: "center", gap: 12 },
+
+  footer: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    backgroundColor: C.white,
+    borderTopWidth: 1,
+    borderTopColor: C.border,
+  },
+  footerError: { color: C.red, fontSize: 12, marginBottom: 8 },
+  footerButtons: { flexDirection: "row", gap: 10 },
+  primary: {
+    height: 48,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    backgroundColor: C.teal,
+  },
+  secondary: {
+    height: 48,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    backgroundColor: C.pale,
+  },
+  secondaryText: { color: C.teal, fontWeight: "800" },
+  disabled: { opacity: 0.5 },
+  spaced: { marginTop: 14 },
+
+  sheet: {
+    maxHeight: "80%",
+    backgroundColor: C.white,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    padding: 18,
+  },
+  sheetTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: C.text,
+    marginBottom: 8,
+  },
+  menuItem: {
+    height: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  menuItemText: { flex: 1, fontSize: 14, fontWeight: "700", color: C.text },
+  results: { flexGrow: 0, flexShrink: 1, maxHeight: 260, marginTop: 8 },
+  owner: {
+    padding: 12,
+    backgroundColor: C.bg,
+    borderRadius: 10,
+    marginBottom: 10,
   },
 });

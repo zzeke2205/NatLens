@@ -697,12 +697,30 @@ export default function HomeScreen() {
               <AnimalCard
                 key={a.id}
                 animal={a}
-                onPress={() =>
+                onPress={() => {
                   Alert.alert(
                     "Animal Locked",
-                    "Discover this animal at the zoo to unlock its information.",
-                  )
-                }
+                    "Scan its QR code to unlock it.",
+                    [
+                      {
+                        text: "Close",
+                        style: "cancel",
+                      },
+                      {
+                        text: "Locate Animal",
+                        onPress: () => {
+                          router.navigate({
+                            pathname: "/map",
+                            params: {
+                              locate: a.id,
+                              request: String(Date.now()),
+                            },
+                          });
+                        },
+                      },
+                    ],
+                  );
+                }}
               />
             ))}
           </ScrollView>

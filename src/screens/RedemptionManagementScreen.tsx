@@ -1,15 +1,44 @@
 import { supabase } from "@/lib/supabase";
+import { Ionicons } from "@expo/vector-icons";
+import { router, Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  SafeAreaView,
+  FlatList,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+
+const C = {
+  teal: "#34857B",
+  pale: "#E9F1F0",
+  white: "#FFFFFF",
+  bg: "#F5F7F8",
+  text: "#1C2B23",
+  textSoft: "#52645C",
+  muted: "#6F7C76",
+  border: "#E5EAE8",
+  chip: "#F0F3F2",
+  red: "#C0392B",
+  redPale: "#FCEDEB",
+  green: "#2F7D4F",
+  greenPale: "#E3F3E8",
+  amber: "#8A5A00",
+  amberPale: "#FFF2D6",
+  blue: "#2C5F94",
+  bluePale: "#E4EFFA",
+};
 
 type RedemptionStatus =
   | "pending"
@@ -45,11 +74,28 @@ const filters: FilterStatus[] = [
   "fulfilled",
 ];
 
+const STATUS_STYLES: Record<
+  RedemptionStatus,
+  { color: string; background: string }
+> = {
+  pending: { color: C.amber, background: C.amberPale },
+  approved: { color: C.green, background: C.greenPale },
+  fulfilled: { color: C.blue, background: C.bluePale },
+  rejected: { color: C.red, background: C.redPale },
+  cancelled: { color: C.textSoft, background: C.chip },
+};
+
+const capitalize = (value: string) =>
+  value.charAt(0).toUpperCase() + value.slice(1);
+
 export default function RedemptionManagementScreen() {
   const [loading, setLoading] = useState(true);
   const [isStaff, setIsStaff] = useState(false);
   const [redemptions, setRedemptions] = useState<Redemption[]>([]);
-  const [selectedFilter, setSelectedFilter] = useState<FilterStatus>("all");
+  const [selectedFilter, setSelectedFilter] = useState<FilterStatus>("pending");
+  const [search, setSearch] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const insets = useSafeAreaInsets();
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -180,309 +226,377 @@ export default function RedemptionManagementScreen() {
     );
   };
 
-  const getStatusColor = (status: RedemptionStatus) => {
-    switch (status) {
-      case "pending":
-        return "#D99025";
-      case "approved":
-        return "#34857B";
-      case "fulfilled":
-        return "#3975B7";
-      case "rejected":
-      case "cancelled":
-        return "#C65B5B";
-      default:
-        return "#52635B";
-    }
-  };
-
-  const filteredRedemptions =
-    selectedFilter === "all"
-      ? redemptions
-      : redemptions.filter((item) => item.status === selectedFilter);
-
   const countByStatus = (status: FilterStatus) => {
     if (status === "all") return redemptions.length;
 
     return redemptions.filter((item) => item.status === status).length;
   };
 
-  if (loading) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#34857B" />
-        <Text style={styles.muted}>Checking staff access...</Text>
-      </View>
-    );
-  }
+  const query = search.trim().toLowerCase();
+  const visibleRedemptions = redemptions.filter(
+    (item) =>
+      (selectedFilter === "all" || item.status === selectedFilter) &&
+      [
+        item.profiles?.display_name,
+        item.profiles?.username,
+        item.rewards?.name,
+        item.id,
+      ].some((value) => (value ?? "").toLowerCase().includes(query)),
+  );
 
-  if (!isStaff) {
+  const refresh = async () => {
+    setRefreshing(true);
+    await loadRedemptions();
+    setRefreshing(false);
+  };
+
+  const goBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)");
+    }
+  };
+
+  const renderRedemption = ({ item }: { item: Redemption }) => {
+    const statusStyle = STATUS_STYLES[item.status];
+    const isCosmetic = Boolean(item.rewards?.cosmetic_id);
+    const canFulfill = item.status === "approved" && !isCosmetic;
+
     return (
-      <View style={styles.center}>
-        <Text style={styles.title}>Access Denied</Text>
-        <Text style={styles.muted}>
-          You do not have permission to access redemption management.
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.rewardName}>
+            {item.rewards?.name || "Unknown Reward"}
+          </Text>
+
+          <View
+            style={[styles.badge, { backgroundColor: statusStyle.background }]}
+          >
+            <Text style={[styles.badgeText, { color: statusStyle.color }]}>
+              {item.status === "approved" && isCosmetic
+                ? "Approved · Unlocked"
+                : capitalize(item.status)}
+            </Text>
+          </View>
+        </View>
+
+        <Detail icon="person-outline" text={getVisitorName(item)} />
+        <Detail icon="disc-outline" text={`${item.tokens_spent} tokens`} />
+        <Detail
+          icon="time-outline"
+          text={new Date(item.redeemed_at).toLocaleString()}
+        />
+
+        <Text style={styles.idText} selectable>
+          ID: {item.id}
         </Text>
+
+        {updatingId === item.id ? (
+          <ActivityIndicator color={C.teal} style={styles.spinner} />
+        ) : item.status === "pending" ? (
+          <View style={styles.actions}>
+            <TouchableOpacity
+              style={[
+                styles.actionButton,
+                styles.rejectButton,
+                updatingId !== null && styles.disabledButton,
+              ]}
+              onPress={() => updateStatus(item, "rejected")}
+              disabled={updatingId !== null}
+              accessibilityRole="button"
+            >
+              <Ionicons name="close" size={18} color={C.red} />
+              <Text style={styles.rejectText}>Reject</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.actionButton,
+                styles.primaryButton,
+                updatingId !== null && styles.disabledButton,
+              ]}
+              onPress={() => updateStatus(item, "approved")}
+              disabled={updatingId !== null}
+              accessibilityRole="button"
+            >
+              <Ionicons name="checkmark" size={18} color={C.white} />
+              <Text style={styles.primaryText}>Approve</Text>
+            </TouchableOpacity>
+          </View>
+        ) : canFulfill ? (
+          <View style={styles.actions}>
+            <TouchableOpacity
+              style={[
+                styles.actionButton,
+                styles.primaryButton,
+                updatingId !== null && styles.disabledButton,
+              ]}
+              onPress={() => updateStatus(item, "fulfilled")}
+              disabled={updatingId !== null}
+              accessibilityRole="button"
+            >
+              <Ionicons name="gift-outline" size={18} color={C.white} />
+              <Text style={styles.primaryText}>Mark as Fulfilled</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </View>
     );
-  }
+  };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Redemption Management</Text>
+    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <StatusBar style="dark" />
 
-        <Text style={styles.muted}>
-          Review and manage visitor reward redemption requests.
-        </Text>
-
+      {/* Header */}
+      <View style={styles.header}>
         <TouchableOpacity
-          style={styles.primaryButton}
-          onPress={loadRedemptions}
+          style={styles.backButton}
+          onPress={goBack}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
-          <Text style={styles.buttonText}>Refresh Redemptions</Text>
+          <Ionicons name="chevron-back" size={24} color={C.text} />
         </TouchableOpacity>
-
-        <Text style={styles.sectionTitle}>
-          Redemption Requests ({redemptions.length})
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          Redemption Management
         </Text>
+      </View>
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterContainer}
-        >
-          {filters.map((filter) => (
-            <TouchableOpacity
-              key={filter}
-              style={[
-                styles.filterButton,
-                selectedFilter === filter && styles.selectedFilter,
-              ]}
-              onPress={() => setSelectedFilter(filter)}
-            >
-              <Text
-                style={[
-                  styles.filterText,
-                  selectedFilter === filter && styles.selectedFilterText,
-                ]}
+      {loading || !isStaff ? (
+        <View style={styles.center}>
+          {loading ? (
+            <>
+              <ActivityIndicator size="large" color={C.teal} />
+              <Text style={styles.muted}>Checking staff access...</Text>
+            </>
+          ) : (
+            <>
+              <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
+              <Text style={styles.emptyTitle}>Access Denied</Text>
+              <Text style={styles.muted}>
+                You do not have permission to access redemption management.
+              </Text>
+            </>
+          )}
+        </View>
+      ) : (
+        <View style={styles.screen}>
+          {/* Search and filters */}
+          <View style={styles.searchBox}>
+            <Ionicons name="search-outline" size={19} color={C.muted} />
+            <TextInput
+              style={styles.searchInput}
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search visitor, reward or ID"
+              placeholderTextColor={C.muted}
+              autoCorrect={false}
+              autoCapitalize="none"
+              returnKeyType="search"
+            />
+            {search.length > 0 && (
+              <TouchableOpacity
+                onPress={() => setSearch("")}
+                hitSlop={12}
+                accessibilityLabel="Clear search"
               >
-                {filter.charAt(0).toUpperCase() + filter.slice(1)} (
-                {countByStatus(filter)})
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-
-        {filteredRedemptions.map((redemption) => (
-          <View key={redemption.id} style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.rewardName}>
-                {redemption.rewards?.name || "Unknown Reward"}
-              </Text>
-
-              <Text
-                style={[
-                  styles.status,
-                  { color: getStatusColor(redemption.status) },
-                ]}
-              >
-                {redemption.status === "approved" &&
-                redemption.rewards?.cosmetic_id
-                  ? "APPROVED · UNLOCKED"
-                  : redemption.status.toUpperCase()}
-              </Text>
-            </View>
-
-            <Text style={styles.detail}>
-              Visitor: {getVisitorName(redemption)}
-            </Text>
-
-            <Text style={styles.detail}>
-              Tokens Spent: {redemption.tokens_spent}
-            </Text>
-
-            <Text style={styles.detail}>
-              Redeemed: {new Date(redemption.redeemed_at).toLocaleString()}
-            </Text>
-
-            <Text style={styles.idText}>Redemption ID: {redemption.id}</Text>
-
-            {updatingId === redemption.id ? (
-              <ActivityIndicator color="#34857B" style={{ marginTop: 14 }} />
-            ) : (
-              <View style={styles.actions}>
-                {redemption.status === "pending" && (
-                  <>
-                    <TouchableOpacity
-                      style={styles.approveButton}
-                      onPress={() => updateStatus(redemption, "approved")}
-                    >
-                      <Text style={styles.buttonText}>Approve</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.rejectButton}
-                      onPress={() => updateStatus(redemption, "rejected")}
-                    >
-                      <Text style={styles.buttonText}>Reject</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-
-                {redemption.status === "approved" &&
-                  !redemption.rewards?.cosmetic_id && (
-                    <TouchableOpacity
-                      style={styles.fulfillButton}
-                      onPress={() => updateStatus(redemption, "fulfilled")}
-                    >
-                      <Text style={styles.buttonText}>Mark as Fulfilled</Text>
-                    </TouchableOpacity>
-                  )}
-              </View>
+                <Ionicons name="close-circle" size={19} color={C.muted} />
+              </TouchableOpacity>
             )}
           </View>
-        ))}
 
-        {filteredRedemptions.length === 0 && (
-          <Text style={styles.emptyText}>
-            No redemption requests found for this filter.
-          </Text>
-        )}
-      </ScrollView>
+          <View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterRow}
+              keyboardShouldPersistTaps="handled"
+            >
+              {filters.map((filter) => {
+                const active = selectedFilter === filter;
+
+                return (
+                  <TouchableOpacity
+                    key={filter}
+                    style={[styles.filter, active && styles.filterActive]}
+                    onPress={() => setSelectedFilter(filter)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                  >
+                    <Text
+                      style={[
+                        styles.filterText,
+                        active && styles.filterTextActive,
+                      ]}
+                    >
+                      {capitalize(filter)} ({countByStatus(filter)})
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          <FlatList
+            data={visibleRedemptions}
+            keyExtractor={(item) => item.id}
+            renderItem={renderRedemption}
+            extraData={updatingId}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={[
+              styles.list,
+              { paddingBottom: insets.bottom + 24 },
+            ]}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                tintColor={C.teal}
+                colors={[C.teal]}
+              />
+            }
+            ListEmptyComponent={
+              <View style={styles.empty}>
+                <Ionicons name="gift-outline" size={40} color={C.muted} />
+                <Text style={styles.emptyTitle}>
+                  {query ? "No matches" : "Nothing here"}
+                </Text>
+                <Text style={styles.muted}>
+                  {query
+                    ? "Try another search or filter."
+                    : "No redemption requests found for this filter."}
+                </Text>
+              </View>
+            }
+          />
+        </View>
+      )}
     </SafeAreaView>
   );
 }
 
+function Detail({
+  icon,
+  text,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  text: string;
+}) {
+  return (
+    <View style={styles.detailRow}>
+      <Ionicons name={icon} size={15} color={C.muted} />
+      <Text style={styles.detail}>{text}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F5F7F8",
-  },
-  content: {
-    padding: 20,
-    paddingBottom: 40,
-  },
+  safe: { flex: 1, backgroundColor: C.white },
+  screen: { flex: 1, backgroundColor: C.bg },
   center: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
+    gap: 10,
     padding: 25,
-    backgroundColor: "#F5F7F8",
+    backgroundColor: C.bg,
   },
-  title: {
-    fontSize: 26,
-    fontWeight: "900",
-    color: "#1C2B23",
-    marginBottom: 6,
-  },
-  sectionTitle: {
-    fontSize: 19,
-    fontWeight: "800",
-    color: "#1C2B23",
-    marginTop: 24,
-    marginBottom: 14,
-  },
-  muted: {
-    color: "#8E9A94",
-    fontSize: 13,
-    lineHeight: 20,
-  },
-  primaryButton: {
-    backgroundColor: "#34857B",
-    padding: 15,
-    borderRadius: 12,
+  muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
+  header: {
+    height: 56,
+    flexDirection: "row",
     alignItems: "center",
-    marginTop: 20,
+    paddingHorizontal: 8,
+    backgroundColor: C.white,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
   },
-  buttonText: {
-    color: "#FFFFFF",
+  backButton: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 18,
     fontWeight: "800",
+    color: C.text,
+    marginLeft: 4,
   },
-  filterContainer: {
-    gap: 8,
-    paddingBottom: 16,
-  },
-  filterButton: {
-    backgroundColor: "#E9F1F0",
+  searchBox: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    margin: 16,
+    marginBottom: 10,
     paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderRadius: 20,
-  },
-  selectedFilter: {
-    backgroundColor: "#34857B",
-  },
-  filterText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#52635B",
-  },
-  selectedFilterText: {
-    color: "#FFFFFF",
-  },
-  card: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 14,
-    padding: 15,
-    marginBottom: 12,
+    backgroundColor: C.white,
     borderWidth: 1,
-    borderColor: "#E5EAE8",
+    borderColor: C.border,
+    borderRadius: 10,
+  },
+  searchInput: { flex: 1, fontSize: 14, color: C.text, paddingVertical: 0 },
+  filterRow: { gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
+  filter: {
+    height: 36,
+    justifyContent: "center",
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  filterActive: { backgroundColor: C.teal, borderColor: C.teal },
+  filterText: { fontSize: 12, fontWeight: "700", color: C.textSoft },
+  filterTextActive: { color: C.white },
+  list: { padding: 16, paddingTop: 8 },
+  card: {
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+    padding: 14,
+    marginBottom: 10,
   },
   cardHeader: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "flex-start",
     gap: 10,
-    marginBottom: 10,
+    marginBottom: 4,
   },
-  rewardName: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#1C2B23",
-  },
-  status: {
-    fontSize: 11,
-    fontWeight: "900",
-  },
-  detail: {
-    fontSize: 13,
-    color: "#52635B",
+  rewardName: { flex: 1, fontSize: 15, fontWeight: "800", color: C.text },
+  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
+  badgeText: { fontSize: 10, fontWeight: "800" },
+  detailRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
     marginTop: 6,
   },
-  idText: {
-    fontSize: 10,
-    color: "#8E9A94",
-    marginTop: 10,
-  },
-  actions: {
+  detail: { flex: 1, fontSize: 13, color: C.textSoft },
+  idText: { fontSize: 10, color: C.muted, marginTop: 10 },
+  spinner: { height: 44, marginTop: 12 },
+  actions: { flexDirection: "row", gap: 10, marginTop: 12 },
+  actionButton: {
+    flex: 1,
+    height: 44,
     flexDirection: "row",
-    gap: 8,
-    flexWrap: "wrap",
-    marginTop: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderRadius: 10,
+    borderWidth: 1,
   },
-  approveButton: {
-    backgroundColor: "#34857B",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-  },
-  rejectButton: {
-    backgroundColor: "#C65B5B",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-  },
-  fulfillButton: {
-    backgroundColor: "#3975B7",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-  },
-  emptyText: {
-    color: "#8E9A94",
-    fontSize: 13,
-    textAlign: "center",
-    marginTop: 25,
-  },
+  primaryButton: { backgroundColor: C.teal, borderColor: C.teal },
+  primaryText: { color: C.white, fontWeight: "800" },
+  rejectButton: { backgroundColor: C.white, borderColor: C.red },
+  rejectText: { color: C.red, fontWeight: "800" },
+  disabledButton: { opacity: 0.5 },
+  empty: { alignItems: "center", paddingTop: 60, gap: 6 },
+  emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
 });

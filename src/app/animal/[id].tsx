@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -85,15 +85,13 @@ export default function AnimalInfoScreen() {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
-  const pagerRef = useRef<ScrollView>(null);
+  const pagerRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const [animal, setAnimal] = useState<Animal | null>(null);
   const [animalTags, setAnimalTags] = useState<AnimalTag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState(0);
-
-  useFocusEffect(useCallback(() => {}, []));
 
   useEffect(() => {
     let active = true;
@@ -257,9 +255,24 @@ export default function AnimalInfoScreen() {
             </View>
 
             <View style={s.heroDetails}>
-              <View style={s.eyebrowPill}>
+              <TouchableOpacity
+                style={s.heroLabelButton}
+                onPress={() =>
+                  router.dismissTo({
+                    pathname: "/map",
+                    params: {
+                      locate: animal.id,
+                      request: String(Date.now()),
+                    },
+                  })
+                }
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Meet the wildlife and locate animal on map"
+              >
                 <Text style={s.eyebrow}>MEET THE WILDLIFE</Text>
-              </View>
+                <Ionicons name="navigate" size={15} color={C.white} />
+              </TouchableOpacity>
 
               <Text style={s.title}>{animal.common_name}</Text>
 
@@ -585,14 +598,26 @@ const s = StyleSheet.create({
     paddingBottom: 14,
     backgroundColor: C.bg,
   },
-  eyebrowPill: {
+  heroLabelButton: {
     alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
     marginTop: -16,
     marginBottom: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 18,
     backgroundColor: C.orange,
+    borderWidth: 1,
+    borderColor: "#F45C3B",
+    borderBottomWidth: 4,
+    borderBottomColor: "#D94D30",
+    shadowColor: "#D94D30",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 5,
   },
   eyebrow: {
     color: C.white,

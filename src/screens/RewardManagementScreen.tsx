@@ -1,9 +1,26 @@
 import { supabase } from "@/lib/supabase";
-import { useEffect, useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import { router, Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
-  SafeAreaView,
+  BackHandler,
+  FlatList,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
@@ -12,6 +29,36 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+
+const C = {
+  teal: "#34857B",
+  pale: "#E9F1F0",
+  white: "#FFFFFF",
+  bg: "#F5F7F8",
+  text: "#1C2B23",
+  textSoft: "#52645C",
+  muted: "#6F7C76",
+  border: "#E5EAE8",
+  chip: "#F0F3F2",
+  red: "#C0392B",
+  redPale: "#FCEDEB",
+  green: "#2F7D4F",
+  greenPale: "#E3F3E8",
+  amber: "#8A5A00",
+  amberPale: "#FFF2D6",
+  overlay: "rgba(0,0,0,0.45)",
+};
+
+const BUCKET = "natlens-assets";
+const LOW_STOCK = 10;
+
+type StatusFilter = "All" | "Active" | "Inactive";
+type TypeFilter = "Any type" | "Cosmetic" | "Other";
+type StockFilter = "Any stock" | "In stock" | "Low" | "Out";
 
 type Reward = {
   id: string;
@@ -21,13 +68,13 @@ type Reward = {
   token_cost: number;
   stock_quantity: number;
   is_active: boolean;
-  created_at: string;
   cosmetic_id: string | null;
 };
 
 type Cosmetic = {
   id: string;
   name: string;
+  image_url: string | null;
   cosmetic_type: "avatar" | "frame";
   unlock_method: string;
 };
@@ -35,12 +82,15 @@ type Cosmetic = {
 type RewardForm = {
   name: string;
   description: string;
-  image_url: string;
+  image_url: string; // own image, for rewards without a cosmetic
   token_cost: string;
   stock_quantity: string;
   is_active: boolean;
-  cosmetic_id: string | null;
+  cosmetic_id: string;
 };
+
+type PickedImage = { uri: string; mimeType?: string };
+type FormErrors = Partial<Record<keyof RewardForm, string>>;
 
 const emptyForm: RewardForm = {
   name: "",
@@ -49,397 +99,971 @@ const emptyForm: RewardForm = {
   token_cost: "",
   stock_quantity: "",
   is_active: true,
-  cosmetic_id: null,
+  cosmetic_id: "",
+};
+
+const stockOf = (quantity: number): Exclude<StockFilter, "Any stock"> =>
+  quantity === 0 ? "Out" : quantity <= LOW_STOCK ? "Low" : "In stock";
+
+// Only files under rewards/ belong to this page. Cosmetic images are never deleted here.
+const ownImagePath = (url: string) => {
+  const marker = `/${BUCKET}/`;
+  const index = url.indexOf(marker);
+  if (index === -1) return null;
+  const path = decodeURIComponent(
+    url.substring(index + marker.length).split("?")[0],
+  );
+  return path.startsWith("rewards/") ? path : null;
 };
 
 export default function RewardManagementScreen() {
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [isStaff, setIsStaff] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [rewards, setRewards] = useState<Reward[]>([]);
   const [cosmetics, setCosmetics] = useState<Cosmetic[]>([]);
-  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("Any type");
+  const [stockFilter, setStockFilter] = useState<StockFilter>("Any stock");
+
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<RewardForm>(emptyForm);
+  const [picked, setPicked] = useState<PickedImage | null>(null);
+  const [errors, setErrors] = useState<FormErrors>({});
+  const snapshot = useRef("");
+  const formScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const [menu, setMenu] = useState<Reward | null>(null);
+  const [pickingCosmetic, setPickingCosmetic] = useState(false);
+  const [cosmeticQuery, setCosmeticQuery] = useState("");
+  const insets = useSafeAreaInsets();
+
+  const loadData = async () => {
+    const [r, c] = await Promise.all([
+      supabase
+        .from("rewards")
+        .select("*")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("cosmetics")
+        .select("id, name, image_url, cosmetic_type, unlock_method")
+        .order("name"),
+    ]);
+    const error = r.error ?? c.error;
+    if (error) {
+      Alert.alert("Error", error.message);
+      return;
+    }
+    setRewards((r.data ?? []) as Reward[]);
+    setCosmetics((c.data ?? []) as Cosmetic[]);
+  };
 
   useEffect(() => {
-    checkStaffAccess();
+    (async () => {
+      const { data, error } = await supabase.rpc("is_staff");
+      if (!error && data) {
+        setIsStaff(true);
+        await loadData();
+      }
+      setLoading(false);
+    })();
   }, []);
 
-  const checkStaffAccess = async () => {
-    setLoading(true);
-
-    const { data: staff, error } = await supabase.rpc("is_staff");
-
-    if (error || !staff) {
-      setIsStaff(false);
-      setLoading(false);
-      return;
-    }
-
-    setIsStaff(true);
-    await loadRewards();
-    await loadCosmetics();
-    setLoading(false);
+  const refresh = async () => {
+    setRefreshing(true);
+    await loadData();
+    setRefreshing(false);
   };
 
-  const loadRewards = async () => {
-    const { data, error } = await supabase
-      .from("rewards")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      Alert.alert("Error", error.message);
-      return;
-    }
-
-    setRewards(data ?? []);
-  };
-
-  const loadCosmetics = async () => {
-    const { data, error } = await supabase
-      .from("cosmetics")
-      .select("id, name, cosmetic_type, unlock_method")
-      .eq("unlock_method", "redemption")
-      .order("name");
-
-    if (error) {
-      Alert.alert("Error", error.message);
-      return;
-    }
-
-    setCosmetics(data ?? []);
-  };
+  const cosmeticOf = (id: string | null) => cosmetics.find((c) => c.id === id);
+  const imageOf = (r: Reward) =>
+    r.cosmetic_id
+      ? (cosmeticOf(r.cosmetic_id)?.image_url ?? r.image_url)
+      : r.image_url;
 
   const updateField = (field: keyof RewardForm, value: string | boolean) => {
-    setForm((previous) => ({
-      ...previous,
-      [field]: value,
-    }));
+    setForm((previous) => ({ ...previous, [field]: value }));
+    setErrors((previous) => ({ ...previous, [field]: undefined }));
   };
 
-  const startNewReward = () => {
+  const takeSnapshot = (values: RewardForm, image: PickedImage | null) =>
+    JSON.stringify([values, image?.uri ?? null]);
+
+  const openForm = (values: RewardForm, id: string | null) => {
+    setEditingId(id);
+    setForm(values);
+    setPicked(null);
+    setErrors({});
+    snapshot.current = takeSnapshot(values, null);
+    setShowForm(true);
+  };
+
+  const startEditing = (r: Reward) =>
+    openForm(
+      {
+        name: r.name,
+        description: r.description ?? "",
+        image_url: r.image_url ?? "",
+        token_cost: String(r.token_cost),
+        stock_quantity: String(r.stock_quantity),
+        is_active: r.is_active,
+        cosmetic_id: r.cosmetic_id ?? "",
+      },
+      r.id,
+    );
+
+  const closeForm = () => {
+    setShowForm(false);
     setEditingId(null);
-    setForm(emptyForm);
-    setShowForm(true);
+    setPicked(null);
+    setErrors({});
   };
 
-  const startEditing = (reward: Reward) => {
-    setEditingId(reward.id);
+  const requestCloseForm = () => {
+    if (saving) return;
+    if (takeSnapshot(form, picked) === snapshot.current) {
+      closeForm();
+      return;
+    }
+    Alert.alert("Discard changes?", "Your changes have not been saved.", [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: closeForm },
+    ]);
+  };
 
-    setForm({
-      name: reward.name,
-      description: reward.description ?? "",
-      image_url: reward.image_url ?? "",
-      token_cost: String(reward.token_cost),
-      stock_quantity: String(reward.stock_quantity),
-      is_active: reward.is_active,
-      cosmetic_id: reward.cosmetic_id ?? null,
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (pickingCosmetic) setPickingCosmetic(false);
+        else if (menu) setMenu(null);
+        else if (showForm) requestCloseForm();
+        else return false;
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  });
+
+  const pickImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(
+        "Permission Required",
+        "Please allow gallery access to select an image.",
+      );
+      return;
+    }
+    // No forced crop, so tall posters are not cut off
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      quality: 0.8,
     });
-
-    setShowForm(true);
+    if (!result.canceled && result.assets.length > 0) {
+      const { uri, mimeType } = result.assets[0];
+      setPicked({ uri, mimeType });
+    }
   };
 
-  const saveReward = async () => {
+  const uploadImage = async (image: PickedImage, name: string) => {
+    const response = await fetch(image.uri);
+    const body = await response.arrayBuffer();
+    const extension =
+      image.uri.split(/[?#]/)[0].split(".").pop()?.toLowerCase() || "jpg";
+    const slug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "reward";
+    const path = `rewards/${slug}-${Date.now()}.${extension}`;
+    const contentType =
+      image.mimeType ?? (extension === "png" ? "image/png" : "image/jpeg");
+    const { error } = await supabase.storage
+      .from(BUCKET)
+      .upload(path, body, { contentType, upsert: false });
+    if (error) throw error;
+    return {
+      path,
+      url: supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl,
+    };
+  };
+
+  const handleSave = async () => {
     const name = form.name.trim();
-    const tokenCost = Number(form.token_cost);
-    const stockQuantity = Number(form.stock_quantity);
+    const cost = Number(form.token_cost);
+    const stock = Number(form.stock_quantity);
+    const isWhole = (text: string, value: number) =>
+      text.trim() !== "" && Number.isInteger(value) && value >= 0;
 
-    if (!name) {
-      Alert.alert("Missing information", "Reward name is required.");
-      return;
-    }
-
+    const next: FormErrors = {};
+    if (!name) next.name = "Enter the reward name.";
+    if (!isWhole(form.token_cost, cost))
+      next.token_cost = "Enter a whole number of 0 or more.";
+    if (!isWhole(form.stock_quantity, stock))
+      next.stock_quantity = "Enter a whole number of 0 or more.";
     if (
-      form.token_cost.trim() === "" ||
-      !Number.isInteger(tokenCost) ||
-      tokenCost < 0
+      form.cosmetic_id &&
+      rewards.some(
+        (r) => r.cosmetic_id === form.cosmetic_id && r.id !== editingId,
+      )
     ) {
-      Alert.alert(
-        "Invalid token cost",
-        "Enter a valid non-negative whole number.",
-      );
-      return;
+      next.cosmetic_id = "This cosmetic already has a reward.";
     }
-
-    if (
-      form.stock_quantity.trim() === "" ||
-      !Number.isInteger(stockQuantity) ||
-      stockQuantity < 0
-    ) {
-      Alert.alert(
-        "Invalid stock quantity",
-        "Enter a valid non-negative whole number.",
-      );
+    setErrors(next);
+    if (Object.keys(next).length > 0) {
+      formScroll.current?.scrollTo({ y: 0, animated: true });
       return;
-    }
-
-    if (form.cosmetic_id) {
-      const { data: existingReward, error: duplicateError } = await supabase
-        .from("rewards")
-        .select("id")
-        .eq("cosmetic_id", form.cosmetic_id)
-        .maybeSingle();
-
-      if (duplicateError) {
-        Alert.alert("Error", duplicateError.message);
-        return;
-      }
-
-      if (existingReward && existingReward.id !== editingId) {
-        Alert.alert(
-          "Duplicate Cosmetic",
-          "This cosmetic already has a redemption reward.",
-        );
-        return;
-      }
     }
 
     setSaving(true);
+    const oldUrl = rewards.find((r) => r.id === editingId)?.image_url ?? null;
+    let uploadedPath: string | null = null;
 
-    const payload = {
-      name,
-      description: form.description.trim() || null,
-      image_url: form.image_url.trim() || null,
-      token_cost: tokenCost,
-      stock_quantity: stockQuantity,
-      is_active: form.is_active,
-      cosmetic_id: form.cosmetic_id || null,
-    };
+    try {
+      let imageUrl: string | null = form.image_url || null;
+      if (form.cosmetic_id) {
+        imageUrl = cosmeticOf(form.cosmetic_id)?.image_url ?? null;
+      } else if (picked) {
+        const uploaded = await uploadImage(picked, name);
+        uploadedPath = uploaded.path;
+        imageUrl = uploaded.url;
+      }
 
-    const result = editingId
-      ? await supabase.from("rewards").update(payload).eq("id", editingId)
-      : await supabase.from("rewards").insert(payload);
+      const payload = {
+        name,
+        description: form.description.trim() || null,
+        image_url: imageUrl,
+        token_cost: cost,
+        stock_quantity: stock,
+        is_active: form.is_active,
+        cosmetic_id: form.cosmetic_id || null,
+      };
+      const { error } = editingId
+        ? await supabase.from("rewards").update(payload).eq("id", editingId)
+        : await supabase.from("rewards").insert(payload);
+      if (error) throw error;
 
-    setSaving(false);
+      const oldPath =
+        oldUrl && oldUrl !== imageUrl ? ownImagePath(oldUrl) : null;
+      if (
+        oldPath &&
+        !rewards.some((r) => r.id !== editingId && r.image_url === oldUrl)
+      ) {
+        const { error: removeError } = await supabase.storage
+          .from(BUCKET)
+          .remove([oldPath]);
+        if (removeError)
+          console.warn("Old image not deleted:", removeError.message);
+      }
 
-    if (result.error) {
-      Alert.alert("Save failed", result.error.message);
-      return;
+      Alert.alert(
+        "Success",
+        editingId ? "Reward updated." : "New reward added.",
+      );
+      closeForm();
+      await loadData();
+    } catch (error: any) {
+      if (uploadedPath)
+        await supabase.storage.from(BUCKET).remove([uploadedPath]);
+      Alert.alert(
+        "Save failed",
+        error?.message ?? "Could not save the reward.",
+      );
+    } finally {
+      setSaving(false);
     }
+  };
 
+  const confirmToggle = (r: Reward) => {
+    const action = r.is_active ? "Deactivate" : "Activate";
+    setMenu(null);
     Alert.alert(
-      "Success",
-      editingId ? "Reward information updated." : "New reward added.",
+      `${action} reward?`,
+      `${r.name} will be ${r.is_active ? "inactive" : "active"}.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: action,
+          onPress: async () => {
+            const { error } = await supabase
+              .from("rewards")
+              .update({ is_active: !r.is_active })
+              .eq("id", r.id);
+            if (error) Alert.alert("Update failed", error.message);
+            else await loadData();
+          },
+        },
+      ],
     );
-
-    setShowForm(false);
-    setEditingId(null);
-    setForm(emptyForm);
-
-    await loadRewards();
   };
 
-  const toggleActive = async (reward: Reward) => {
-    const { error } = await supabase
-      .from("rewards")
-      .update({
-        is_active: !reward.is_active,
-      })
-      .eq("id", reward.id);
-
-    if (error) {
-      Alert.alert("Update failed", error.message);
-      return;
-    }
-
-    await loadRewards();
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(tabs)");
   };
 
-  if (loading) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#34857B" />
-        <Text style={styles.muted}>Checking staff access...</Text>
-      </View>
-    );
-  }
+  const query = search.trim().toLowerCase();
+  const visible = rewards.filter(
+    (r) =>
+      (statusFilter === "All" || r.is_active === (statusFilter === "Active")) &&
+      (typeFilter === "Any type" ||
+        Boolean(r.cosmetic_id) === (typeFilter === "Cosmetic")) &&
+      (stockFilter === "Any stock" ||
+        stockOf(r.stock_quantity) === stockFilter) &&
+      r.name.toLowerCase().includes(query),
+  );
+  const linked = cosmeticOf(form.cosmetic_id);
+  const currentImage = form.cosmetic_id
+    ? linked?.image_url
+    : picked?.uri || form.image_url;
 
-  if (!isStaff) {
+  if (loading || !isStaff) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.title}>Access Denied</Text>
-        <Text style={styles.muted}>
-          You do not have permission to access reward management.
-        </Text>
-      </View>
+      <SafeAreaView style={styles.safe}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <StatusBar style="dark" />
+        <Header title="Reward Management" onBack={goBack} />
+        <View style={styles.center}>
+          {loading ? (
+            <ActivityIndicator size="large" color={C.teal} />
+          ) : (
+            <>
+              <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
+              <Text style={styles.emptyTitle}>Access Denied</Text>
+              <Text style={styles.muted}>
+                You do not have permission to access reward management.
+              </Text>
+            </>
+          )}
+        </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Reward Management</Text>
-        <Text style={styles.muted}>
-          Manage rewards available to NatLens visitors.
-        </Text>
+    <View style={styles.flex}>
+      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+        <Stack.Screen
+          options={{ headerShown: false, gestureEnabled: !showForm }}
+        />
+        <StatusBar style="dark" />
+        <View style={styles.screen}>
+          <Header title="Reward Management" onBack={goBack}>
+            <TouchableOpacity
+              style={styles.addButton}
+              onPress={() => openForm(emptyForm, null)}
+              accessibilityRole="button"
+              accessibilityLabel="Add new reward"
+            >
+              <Ionicons name="add" size={18} color={C.white} />
+              <Text style={styles.buttonText}>Add</Text>
+            </TouchableOpacity>
+          </Header>
 
-        <TouchableOpacity style={styles.primaryButton} onPress={startNewReward}>
-          <Text style={styles.buttonText}>+ Add New Reward</Text>
-        </TouchableOpacity>
-
-        {showForm && (
-          <View style={styles.formCard}>
-            <Text style={styles.sectionTitle}>
-              {editingId ? "Edit Reward" : "Add Reward"}
-            </Text>
-
-            <Field
-              label="Reward Name *"
-              value={form.name}
-              onChange={(v) => updateField("name", v)}
-            />
-
-            {cosmetics.length > 0 && (
-              <View style={styles.field}>
-                <Text style={styles.label}>Linked Cosmetic (Optional)</Text>
-
-                <TouchableOpacity
-                  style={styles.cancelButton}
-                  onPress={() => updateField("cosmetic_id", "")}
-                >
-                  <Text style={styles.cancelText}>No Cosmetic</Text>
-                </TouchableOpacity>
-
-                {cosmetics.map((cosmetic) => (
-                  <TouchableOpacity
-                    key={cosmetic.id}
-                    style={[
-                      styles.cancelButton,
-                      form.cosmetic_id === cosmetic.id && {
-                        backgroundColor: "#34857B",
-                      },
-                    ]}
-                    onPress={() => {
-                      setForm((prev) => ({
-                        ...prev,
-                        cosmetic_id: cosmetic.id,
-                        name: cosmetic.name,
-                      }));
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color:
-                          form.cosmetic_id === cosmetic.id
-                            ? "#FFFFFF"
-                            : "#34857B",
-                        fontWeight: "800",
-                      }}
-                    >
-                      {cosmetic.name} ({cosmetic.cosmetic_type})
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-
-            <Field
-              label="Description"
-              value={form.description}
-              onChange={(v) => updateField("description", v)}
-              multiline
-            />
-
-            <Field
-              label="Image URL"
-              value={form.image_url}
-              onChange={(v) => updateField("image_url", v)}
-            />
-
-            <Field
-              label="Token Cost *"
-              value={form.token_cost}
-              onChange={(v) => updateField("token_cost", v)}
-              keyboardType="numeric"
-            />
-
-            <Field
-              label="Stock Quantity *"
-              value={form.stock_quantity}
-              onChange={(v) => updateField("stock_quantity", v)}
-              keyboardType="numeric"
-            />
-
-            <View style={styles.switchRow}>
-              <Text style={styles.label}>Active Reward</Text>
-              <Switch
-                value={form.is_active}
-                onValueChange={(v) => updateField("is_active", v)}
-                trackColor={{ true: "#34857B" }}
+          <View style={styles.toolbar}>
+            <View style={styles.searchBox}>
+              <Ionicons name="search-outline" size={19} color={C.muted} />
+              <TextInput
+                style={styles.searchInput}
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search reward name"
+                placeholderTextColor={C.muted}
+                autoCorrect={false}
               />
+              {search.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => setSearch("")}
+                  hitSlop={12}
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons name="close-circle" size={19} color={C.muted} />
+                </TouchableOpacity>
+              )}
             </View>
-
-            <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={saveReward}
-              disabled={saving}
-            >
-              <Text style={styles.buttonText}>
-                {saving ? "Saving..." : "Save Reward"}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => {
-                setShowForm(false);
-                setEditingId(null);
-              }}
-            >
-              <Text style={styles.cancelText}>Cancel</Text>
-            </TouchableOpacity>
+            <Segmented
+              options={["All", "Active", "Inactive"] as StatusFilter[]}
+              selected={statusFilter}
+              onSelect={setStatusFilter}
+            />
+            <Segmented
+              options={["Any type", "Cosmetic", "Other"] as TypeFilter[]}
+              selected={typeFilter}
+              onSelect={setTypeFilter}
+            />
+            <Segmented
+              options={["Any stock", "In stock", "Low", "Out"] as StockFilter[]}
+              selected={stockFilter}
+              onSelect={setStockFilter}
+            />
           </View>
-        )}
 
-        <Text style={styles.sectionTitle}>
-          Reward Records ({rewards.length})
-        </Text>
-
-        {rewards.map((reward) => (
-          <View key={reward.id} style={styles.rewardCard}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.rewardName}>{reward.name}</Text>
-
-              <Text style={styles.muted}>
-                {reward.description || "No description"}
-              </Text>
-
-              <Text style={styles.detail}>Token Cost: {reward.token_cost}</Text>
-
-              <Text style={styles.detail}>Stock: {reward.stock_quantity}</Text>
-
-              <Text style={styles.status}>
-                {reward.is_active ? "Active" : "Inactive"}
-              </Text>
-            </View>
-
-            <View style={styles.actions}>
-              <TouchableOpacity
-                style={styles.editButton}
-                onPress={() => startEditing(reward)}
-              >
-                <Text style={styles.buttonText}>Edit</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={() => toggleActive(reward)}
-              >
-                <Text style={styles.cancelText}>
-                  {reward.is_active ? "Deactivate" : "Activate"}
+          <FlatList
+            data={visible}
+            keyExtractor={(r) => r.id}
+            contentContainerStyle={[
+              styles.list,
+              { paddingBottom: insets.bottom + 24 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                tintColor={C.teal}
+                colors={[C.teal]}
+              />
+            }
+            ListEmptyComponent={
+              <View style={styles.empty}>
+                <Ionicons name="gift-outline" size={40} color={C.muted} />
+                <Text style={styles.emptyTitle}>
+                  {rewards.length === 0 ? "No rewards yet" : "No matches"}
                 </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))}
+                <Text style={styles.muted}>
+                  {rewards.length === 0
+                    ? "Tap Add to create the first reward."
+                    : "Try another name or filter."}
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => {
+              const image = imageOf(item);
+              const stock = stockOf(item.stock_quantity);
+              return (
+                <TouchableOpacity
+                  style={styles.card}
+                  onPress={() => startEditing(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit ${item.name}`}
+                >
+                  {image ? (
+                    <Image
+                      source={{ uri: image }}
+                      style={styles.thumbnail}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <View style={[styles.thumbnail, styles.thumbnailEmpty]}>
+                      <Ionicons name="gift-outline" size={24} color={C.muted} />
+                    </View>
+                  )}
+                  <View style={styles.flex}>
+                    <Text style={styles.name} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <Text style={styles.subtitle}>
+                      {item.token_cost} tokens,{" "}
+                      {item.cosmetic_id ? "Cosmetic" : "Other"}
+                    </Text>
+                    <View style={styles.metaRow}>
+                      <View
+                        style={[
+                          styles.badge,
+                          item.is_active && styles.badgeActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.badgeText,
+                            item.is_active && styles.badgeTextActive,
+                          ]}
+                        >
+                          {item.is_active ? "Active" : "Inactive"}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.meta,
+                          stock !== "In stock" && {
+                            color: stock === "Out" ? C.red : C.amber,
+                            fontWeight: "800",
+                          },
+                        ]}
+                      >
+                        {stock === "Out"
+                          ? "Out of stock"
+                          : stock === "Low"
+                            ? `Low stock: ${item.stock_quantity}`
+                            : `Stock: ${item.stock_quantity}`}
+                      </Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.iconButton}
+                    onPress={() => setMenu(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`More actions for ${item.name}`}
+                  >
+                    <Ionicons
+                      name="ellipsis-horizontal"
+                      size={22}
+                      color={C.textSoft}
+                    />
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              );
+            }}
+          />
+        </View>
+      </SafeAreaView>
 
-        {rewards.length === 0 && (
-          <Text style={styles.muted}>No reward records found.</Text>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+      {showForm && (
+        <SafeAreaView
+          style={styles.overlayFill}
+          edges={["top", "left", "right"]}
+        >
+          <Header
+            title={editingId ? "Edit Reward" : "Add Reward"}
+            onBack={requestCloseForm}
+            icon="close"
+          />
+          <KeyboardAvoidingView
+            style={styles.screen}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+          >
+            <ScrollView
+              ref={formScroll}
+              contentContainerStyle={styles.formContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Section title="Basics">
+                <SelectField
+                  label="Linked Cosmetic (Optional)"
+                  value={
+                    form.cosmetic_id ? (linked?.name ?? "Unknown cosmetic") : ""
+                  }
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setCosmeticQuery("");
+                    setPickingCosmetic(true);
+                  }}
+                  error={errors.cosmetic_id}
+                />
+                <Field
+                  label="Reward Name *"
+                  value={form.name}
+                  onChange={(v) => updateField("name", v)}
+                  error={errors.name}
+                />
+                <Field
+                  label="Description"
+                  value={form.description}
+                  onChange={(v) => updateField("description", v)}
+                  multiline
+                />
+              </Section>
+
+              <Section title="Cost and Stock">
+                <Field
+                  label="Token Cost *"
+                  value={form.token_cost}
+                  onChange={(v) => updateField("token_cost", v)}
+                  error={errors.token_cost}
+                  numeric
+                />
+                <Field
+                  label="Stock Quantity *"
+                  value={form.stock_quantity}
+                  onChange={(v) => updateField("stock_quantity", v)}
+                  error={errors.stock_quantity}
+                  numeric
+                />
+              </Section>
+
+              <Section title="Image">
+                {currentImage ? (
+                  <Image
+                    source={{ uri: currentImage }}
+                    style={styles.preview}
+                    resizeMode="contain"
+                  />
+                ) : null}
+                {form.cosmetic_id ? (
+                  <Text style={styles.muted}>
+                    This image comes from the linked cosmetic. Change it in
+                    Cosmetic Management.
+                  </Text>
+                ) : (
+                  <>
+                    <TouchableOpacity
+                      style={styles.outlineButton}
+                      onPress={pickImage}
+                    >
+                      <Ionicons name="image-outline" size={18} color={C.teal} />
+                      <Text style={styles.outlineButtonText}>
+                        {currentImage ? "Change Image" : "Select Image"}
+                      </Text>
+                    </TouchableOpacity>
+                    {currentImage ? (
+                      <TouchableOpacity
+                        style={styles.removeButton}
+                        onPress={() => {
+                          setPicked(null);
+                          updateField("image_url", "");
+                        }}
+                      >
+                        <Ionicons
+                          name="trash-outline"
+                          size={17}
+                          color={C.red}
+                        />
+                        <Text style={styles.removeText}>Remove Image</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </>
+                )}
+              </Section>
+
+              <Section title="Visibility">
+                <View style={styles.row}>
+                  <View style={styles.flex}>
+                    <Text style={styles.label}>Active Reward</Text>
+                    <Text style={styles.muted}>
+                      Turn off to mark this reward inactive.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={form.is_active}
+                    onValueChange={(v) => updateField("is_active", v)}
+                    trackColor={{ true: C.teal }}
+                  />
+                </View>
+              </Section>
+            </ScrollView>
+
+            <View
+              style={[
+                styles.footer,
+                { paddingBottom: Math.max(insets.bottom, 14) },
+              ]}
+            >
+              {Object.values(errors).some(Boolean) && (
+                <Text style={styles.footerError}>
+                  Fix the highlighted fields.
+                </Text>
+              )}
+              <View style={styles.footerButtons}>
+                <TouchableOpacity
+                  style={styles.secondary}
+                  onPress={requestCloseForm}
+                  disabled={saving}
+                >
+                  <Text style={styles.secondaryText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.primary,
+                    styles.flex,
+                    saving && styles.disabled,
+                  ]}
+                  onPress={handleSave}
+                  disabled={saving}
+                >
+                  <Text style={styles.buttonText}>
+                    {saving ? "Saving..." : "Save Reward"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      )}
+
+      {pickingCosmetic && (
+        <KeyboardAvoidingView
+          style={[styles.overlayFill, styles.dim]}
+          behavior="padding"
+        >
+          <Pressable
+            style={styles.flex}
+            onPress={() => setPickingCosmetic(false)}
+            accessibilityLabel="Close"
+          />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <Text style={styles.sheetTitle}>Select cosmetic</Text>
+            <TextInput
+              style={styles.input}
+              value={cosmeticQuery}
+              onChangeText={setCosmeticQuery}
+              placeholder="Search cosmetic name"
+              placeholderTextColor={C.muted}
+              autoCorrect={false}
+            />
+            <MenuItem
+              icon="close-circle-outline"
+              label="No cosmetic (other reward)"
+              onPress={() => {
+                // Drop the old cosmetic image when unlinking
+                if (form.cosmetic_id) updateField("image_url", "");
+                updateField("cosmetic_id", "");
+                setPickingCosmetic(false);
+              }}
+            />
+            <FlatList
+              style={styles.results}
+              data={cosmetics.filter(
+                (c) =>
+                  c.unlock_method === "redemption" &&
+                  c.name
+                    .toLowerCase()
+                    .includes(cosmeticQuery.trim().toLowerCase()),
+              )}
+              keyExtractor={(c) => c.id}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                <Text style={styles.muted}>No redemption cosmetics found.</Text>
+              }
+              renderItem={({ item }) => {
+                const taken = rewards.some(
+                  (r) => r.cosmetic_id === item.id && r.id !== editingId,
+                );
+                return (
+                  <MenuItem
+                    icon={
+                      item.id === form.cosmetic_id
+                        ? "checkmark-circle"
+                        : "ribbon-outline"
+                    }
+                    label={`${item.name} (${item.cosmetic_type})${taken ? ", already linked" : ""}`}
+                    onPress={() => {
+                      if (taken) {
+                        Alert.alert(
+                          "Already linked",
+                          "This cosmetic already has a reward.",
+                        );
+                        return;
+                      }
+                      setPicked(null);
+                      updateField("cosmetic_id", item.id);
+                      updateField("name", item.name);
+                      setPickingCosmetic(false);
+                    }}
+                  />
+                );
+              }}
+            />
+            <TouchableOpacity
+              style={[styles.secondary, styles.spaced]}
+              onPress={() => setPickingCosmetic(false)}
+            >
+              <Text style={styles.secondaryText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      )}
+
+      {menu && (
+        <View style={[styles.overlayFill, styles.dim]}>
+          <Pressable
+            style={styles.flex}
+            onPress={() => setMenu(null)}
+            accessibilityLabel="Close menu"
+          />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <Text style={styles.sheetTitle} numberOfLines={1}>
+              {menu.name}
+            </Text>
+            <MenuItem
+              icon="create-outline"
+              label="Edit details"
+              onPress={() => {
+                setMenu(null);
+                startEditing(menu);
+              }}
+            />
+            <MenuItem
+              icon={
+                menu.is_active ? "pause-circle-outline" : "play-circle-outline"
+              }
+              label={menu.is_active ? "Deactivate" : "Activate"}
+              destructive={menu.is_active}
+              onPress={() => confirmToggle(menu)}
+            />
+            <TouchableOpacity
+              style={[styles.secondary, styles.spaced]}
+              onPress={() => setMenu(null)}
+            >
+              <Text style={styles.secondaryText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Header({
+  title,
+  onBack,
+  icon = "chevron-back",
+  children,
+}: {
+  title: string;
+  onBack: () => void;
+  icon?: "chevron-back" | "close";
+  children?: ReactNode;
+}) {
+  return (
+    <View style={styles.header}>
+      <TouchableOpacity
+        style={styles.iconButton}
+        onPress={onBack}
+        accessibilityRole="button"
+        accessibilityLabel={icon === "close" ? "Close" : "Go back"}
+      >
+        <Ionicons name={icon} size={24} color={C.text} />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle} numberOfLines={1}>
+        {title}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+function Segmented<T extends string>({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: T[];
+  selected: T;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    <View style={styles.segmented}>
+      {options.map((option) => {
+        const active = option === selected;
+        return (
+          <TouchableOpacity
+            key={option}
+            style={[styles.segment, active && styles.segmentActive]}
+            onPress={() => onSelect(option)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            <Text
+              style={[styles.segmentText, active && styles.segmentTextActive]}
+            >
+              {option}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+function Chips({
+  options,
+  selected,
+  onSelect,
+  wrap = true,
+}: {
+  options: { label: string; value: string }[];
+  selected: string;
+  onSelect: (value: string) => void;
+  wrap?: boolean;
+}) {
+  return (
+    <View
+      style={[styles.chipRow, !wrap && { flexWrap: "nowrap", marginBottom: 0 }]}
+    >
+      {options.map((option) => {
+        const active = option.value === selected;
+        return (
+          <TouchableOpacity
+            key={option.value}
+            style={[styles.chip, active && styles.chipSelected]}
+            onPress={() => onSelect(option.value)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            <Text style={[styles.chipText, active && styles.chipTextSelected]}>
+              {option.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+function SelectField({
+  label,
+  value,
+  onPress,
+  error,
+}: {
+  label: string;
+  value: string;
+  onPress: () => void;
+  error?: string;
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TouchableOpacity
+        style={[styles.input, styles.row, error ? styles.inputError : null]}
+        onPress={onPress}
+        accessibilityRole="button"
+      >
+        <Text style={[styles.flex, { color: value ? C.text : C.muted }]}>
+          {value || "Select"}
+        </Text>
+        <Ionicons name="chevron-down" size={18} color={C.teal} />
+      </TouchableOpacity>
+      {error && <Text style={styles.errorText}>{error}</Text>}
+    </View>
+  );
+}
+
+function MenuItem({
+  icon,
+  label,
+  destructive = false,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  destructive?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={styles.menuItem}
+      onPress={onPress}
+      accessibilityRole="button"
+    >
+      <Ionicons name={icon} size={22} color={destructive ? C.red : C.teal} />
+      <Text style={[styles.menuItemText, destructive && { color: C.red }]}>
+        {label}
+      </Text>
+    </TouchableOpacity>
   );
 }
 
@@ -448,155 +1072,288 @@ function Field({
   value,
   onChange,
   multiline = false,
-  keyboardType = "default",
+  numeric = false,
+  error,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   multiline?: boolean;
-  keyboardType?: "default" | "numeric";
+  numeric?: boolean;
+  error?: string;
 }) {
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-
       <TextInput
-        style={[styles.input, multiline && styles.multiline]}
+        style={[
+          styles.input,
+          multiline && styles.multiline,
+          error ? styles.inputError : null,
+        ]}
         value={value}
         onChangeText={onChange}
         multiline={multiline}
-        keyboardType={keyboardType}
+        keyboardType={numeric ? "numeric" : "default"}
         textAlignVertical={multiline ? "top" : "center"}
         placeholder={`Enter ${label.replace(" *", "").toLowerCase()}`}
+        placeholderTextColor={C.muted}
       />
+      {error && <Text style={styles.errorText}>{error}</Text>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F5F7F8",
-  },
-  content: {
-    padding: 20,
-    paddingBottom: 40,
-  },
+  safe: { flex: 1, backgroundColor: C.white },
+  screen: { flex: 1, backgroundColor: C.bg },
+  flex: { flex: 1 },
   center: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
+    gap: 10,
     padding: 25,
-    backgroundColor: "#F5F7F8",
+    backgroundColor: C.bg,
   },
-  title: {
-    fontSize: 26,
-    fontWeight: "900",
-    color: "#1C2B23",
-    marginBottom: 6,
+  muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
+
+  header: {
+    height: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    backgroundColor: C.white,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 18,
+    fontWeight: "800",
+    color: C.text,
+    marginLeft: 4,
+  },
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addButton: {
+    height: 38,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 14,
+    marginRight: 8,
+    borderRadius: 9,
+    backgroundColor: C.teal,
+  },
+  buttonText: { color: C.white, fontWeight: "800" },
+
+  toolbar: { padding: 16, paddingBottom: 8, gap: 10 },
+  searchBox: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingHorizontal: 13,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 10,
+  },
+  searchInput: { flex: 1, fontSize: 14, color: C.text, paddingVertical: 0 },
+  segmented: {
+    flexDirection: "row",
+    padding: 3,
+    borderRadius: 10,
+    backgroundColor: C.border,
+  },
+  segment: {
+    flex: 1,
+    height: 34,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segmentActive: { backgroundColor: C.white },
+  segmentText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  segmentTextActive: { color: C.teal, fontWeight: "800" },
+
+  list: { padding: 16, paddingTop: 8 },
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 12,
+    paddingRight: 4,
+    marginBottom: 10,
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  thumbnail: {
+    width: 64,
+    height: 64,
+    borderRadius: 10,
+    backgroundColor: C.chip,
+  },
+  thumbnailEmpty: { alignItems: "center", justifyContent: "center" },
+  name: { fontSize: 15, fontWeight: "800", color: C.text },
+  subtitle: { fontSize: 12, color: C.muted, marginTop: 2 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 7 },
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: C.amberPale,
+  },
+  badgeActive: { backgroundColor: C.greenPale },
+  badgeText: { fontSize: 10, fontWeight: "800", color: C.amber },
+  badgeTextActive: { color: C.green },
+  meta: { flexShrink: 1, fontSize: 11, color: C.textSoft },
+  empty: { alignItems: "center", paddingTop: 60, gap: 6 },
+  emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
+
+  overlayFill: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: C.white,
+  },
+  dim: { backgroundColor: C.overlay },
+  formContent: { padding: 16, paddingBottom: 30 },
+  section: {
+    backgroundColor: C.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.border,
+    padding: 16,
+    marginBottom: 14,
   },
   sectionTitle: {
-    fontSize: 19,
+    fontSize: 16,
     fontWeight: "800",
-    color: "#1C2B23",
-    marginTop: 24,
+    color: C.text,
     marginBottom: 14,
   },
-  muted: {
-    color: "#8E9A94",
-    fontSize: 13,
-    lineHeight: 20,
-  },
-  primaryButton: {
-    backgroundColor: "#34857B",
-    padding: 15,
-    borderRadius: 12,
-    alignItems: "center",
-    marginTop: 20,
-  },
-  buttonText: {
-    color: "#FFFFFF",
-    fontWeight: "800",
-  },
-  formCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-    marginTop: 20,
-  },
-  field: {
-    marginBottom: 14,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#1C2B23",
-    marginBottom: 7,
-  },
+  field: { marginBottom: 14 },
+  label: { fontSize: 13, fontWeight: "700", color: C.text, marginBottom: 7 },
   input: {
     borderWidth: 1,
-    borderColor: "#E5EAE8",
-    backgroundColor: "#FFFFFF",
+    borderColor: C.border,
+    backgroundColor: C.white,
     borderRadius: 10,
     padding: 12,
     fontSize: 14,
-    color: "#1C2B23",
+    color: C.text,
   },
-  multiline: {
-    height: 90,
-  },
-  switchRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginVertical: 12,
-  },
-  rewardCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 14,
-    padding: 15,
-    marginBottom: 12,
+  inputError: { borderColor: C.red, backgroundColor: C.redPale },
+  errorText: { color: C.red, fontSize: 12, marginTop: 5 },
+  multiline: { height: 110 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  chip: {
+    minHeight: 38,
+    justifyContent: "center",
+    paddingHorizontal: 13,
+    borderRadius: 19,
+    backgroundColor: C.chip,
     borderWidth: 1,
-    borderColor: "#E5EAE8",
-    gap: 12,
+    borderColor: C.border,
   },
-  rewardName: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#1C2B23",
-    marginBottom: 5,
+  chipSelected: { backgroundColor: C.teal, borderColor: C.teal },
+  chipText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
+  chipTextSelected: { color: C.white },
+  preview: {
+    width: "100%",
+    aspectRatio: 1,
+    borderRadius: 10,
+    marginBottom: 10,
+    backgroundColor: C.chip,
   },
-  detail: {
-    fontSize: 13,
-    color: "#52635B",
-    marginTop: 5,
-  },
-  status: {
-    fontSize: 12,
-    color: "#34857B",
-    fontWeight: "700",
-    marginTop: 7,
-  },
-  actions: {
+  outlineButton: {
+    height: 46,
     flexDirection: "row",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  editButton: {
-    backgroundColor: "#34857B",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
-  },
-  cancelButton: {
-    backgroundColor: "#E9F1F0",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 9,
     alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: C.teal,
   },
-  cancelText: {
-    color: "#34857B",
+  outlineButtonText: { color: C.teal, fontWeight: "800" },
+  removeButton: {
+    height: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 8,
+  },
+  removeText: { color: C.red, fontWeight: "800" },
+  row: { flexDirection: "row", alignItems: "center", gap: 12 },
+
+  footer: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    backgroundColor: C.white,
+    borderTopWidth: 1,
+    borderTopColor: C.border,
+  },
+  footerError: { color: C.red, fontSize: 12, marginBottom: 8 },
+  footerButtons: { flexDirection: "row", gap: 10 },
+  primary: {
+    height: 48,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    backgroundColor: C.teal,
+  },
+  secondary: {
+    height: 48,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    backgroundColor: C.pale,
+  },
+  secondaryText: { color: C.teal, fontWeight: "800" },
+  disabled: { opacity: 0.5 },
+  spaced: { marginTop: 14 },
+
+  sheet: {
+    maxHeight: "80%",
+    backgroundColor: C.white,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    padding: 18,
+  },
+  sheetTitle: {
+    fontSize: 17,
     fontWeight: "800",
+    color: C.text,
+    marginBottom: 8,
+  },
+  menuItem: {
+    height: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+  menuItemText: { flex: 1, fontSize: 14, fontWeight: "700", color: C.text },
+  results: { flexGrow: 0, flexShrink: 1, maxHeight: 260, marginTop: 8 },
+  owner: {
+    padding: 12,
+    backgroundColor: C.bg,
+    borderRadius: 10,
+    marginBottom: 10,
   },
 });

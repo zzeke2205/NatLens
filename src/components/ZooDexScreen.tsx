@@ -418,11 +418,17 @@ export default function ZooDexScreen() {
 
   const handleAnimalPress = (animal: Animal) => {
     if (animal.status === "locked") {
-      Alert.alert(
-        "Animal Locked",
-        "Discover this animal by scanning its QR code.",
-        [{ text: "Got it" }],
-      );
+      Alert.alert("Animal Locked", "Scan its QR code to unlock it.", [
+        { text: "Close", style: "cancel" },
+        {
+          text: "Locate Animal",
+          onPress: () =>
+            router.navigate({
+              pathname: "/map",
+              params: { locate: animal.id, request: String(Date.now()) },
+            }),
+        },
+      ]);
       return;
     }
 

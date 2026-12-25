@@ -177,6 +177,9 @@ function Requirement({ met, label }: { met: boolean; label: string }) {
 
 export default function LoginScreen() {
   const [isSignUp, setIsSignUp] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [acknowledgedPrivacy, setAcknowledgedPrivacy] = useState(false);
+  const [confirmedAdult, setConfirmedAdult] = useState(false);
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -261,7 +264,10 @@ export default function LoginScreen() {
     usernameState === "available" &&
     emailValid &&
     passwordValid &&
-    passwordsMatch;
+    passwordsMatch &&
+    acceptedTerms &&
+    acknowledgedPrivacy &&
+    confirmedAdult;
 
   // Errors appear only after a field was left or a submit was attempted
   const show = (field: FieldName) => submitted || !!touched[field];
@@ -803,6 +809,92 @@ export default function LoginScreen() {
                 </Pressable>
               )}
 
+              {isSignUp && (
+                <View style={styles.declarationsContainer}>
+                  <Pressable
+                    style={styles.declarationRow}
+                    onPress={() => setAcceptedTerms((value) => !value)}
+                    disabled={loading}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: acceptedTerms }}
+                  >
+                    <Feather
+                      name={acceptedTerms ? "check-square" : "square"}
+                      size={21}
+                      color={
+                        acceptedTerms
+                          ? COLORS.primaryTeal
+                          : COLORS.textSecondary
+                      }
+                    />
+                    <Text style={styles.declarationText}>
+                      I agree to the{" "}
+                      <Text
+                        style={styles.declarationLink}
+                        onPress={() => router.push("/legal/terms" as Href)}
+                      >
+                        Terms & Conditions
+                      </Text>
+                      .
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={styles.declarationRow}
+                    onPress={() => setAcknowledgedPrivacy((value) => !value)}
+                    disabled={loading}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: acknowledgedPrivacy }}
+                  >
+                    <Feather
+                      name={acknowledgedPrivacy ? "check-square" : "square"}
+                      size={21}
+                      color={
+                        acknowledgedPrivacy
+                          ? COLORS.primaryTeal
+                          : COLORS.textSecondary
+                      }
+                    />
+                    <Text style={styles.declarationText}>
+                      I acknowledge that I have read the{" "}
+                      <Text
+                        style={styles.declarationLink}
+                        onPress={() => router.push("/legal/terms" as Href)}
+                      >
+                        Privacy Notice
+                      </Text>
+                      .
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={styles.declarationRow}
+                    onPress={() => setConfirmedAdult((value) => !value)}
+                    disabled={loading}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: confirmedAdult }}
+                  >
+                    <Feather
+                      name={confirmedAdult ? "check-square" : "square"}
+                      size={21}
+                      color={
+                        confirmedAdult
+                          ? COLORS.primaryTeal
+                          : COLORS.textSecondary
+                      }
+                    />
+                    <Text style={styles.declarationText}>
+                      I confirm that I am at least 18 years old.
+                    </Text>
+                  </Pressable>
+
+                  <Text style={styles.declarationNote}>
+                    Registration is currently limited to adults aged 18 and
+                    above.
+                  </Text>
+                </View>
+              )}
+
               {/* Submit Button */}
               <Pressable
                 style={({ pressed }) => [
@@ -853,6 +945,9 @@ export default function LoginScreen() {
                     setTouched({});
                     setSubmitted(false);
                     setUsernameCheck(null);
+                    setAcceptedTerms(false);
+                    setAcknowledgedPrivacy(false);
+                    setConfirmedAdult(false);
                   }}
                   disabled={loading}
                   accessibilityRole="button"
@@ -1087,5 +1182,33 @@ const styles = StyleSheet.create({
     width: 190,
     height: 50,
     marginBottom: 14,
+  },
+  declarationsContainer: {
+    gap: 14,
+    marginTop: 2,
+    marginBottom: 12,
+    paddingHorizontal: 4,
+  },
+  declarationRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+  },
+  declarationText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 20,
+    color: COLORS.textDark,
+  },
+  declarationLink: {
+    color: COLORS.primaryTeal,
+    fontWeight: "800",
+    textDecorationLine: "underline",
+  },
+  declarationNote: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: COLORS.textSecondary,
+    marginLeft: 31,
   },
 });
