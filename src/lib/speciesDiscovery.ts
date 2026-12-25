@@ -25,7 +25,7 @@ export async function discoverSpeciesFromQR(qrData: string) {
     throw new Error("Please log in before discovering animals.");
   }
 
-  // Check whether the species exists and is published.
+  // Retrieve the published species information.
   const { data: species, error: speciesError } = await supabase
     .from("species")
     .select("id, common_name, scientific_name, description, cover_image_url")
@@ -41,17 +41,21 @@ export async function discoverSpeciesFromQR(qrData: string) {
     throw new Error("Animal not found or is not currently available.");
   }
 
-  // Add the species to the user's collection.
-  const { error: insertError } = await supabase
-    .from("user_species_collection")
-    .insert({
-      user_id: user.id,
-      species_id: species.id,
-    });
+  // Record discovery through the trusted database function.
+  const { data: isNewDiscovery, error: discoveryError } = await supabase.rpc(
+    "record_species_discovery",
+    {
+      p_species_id: species.id,
+    },
+  );
+
+  if (discoveryError) {
+    throw discoveryError;
+  }
 
   // Handle an animal that has already been discovered.
   // Retry cosmetic unlocks in case a previous attempt failed.
-  if (insertError?.code === "23505") {
+  if (!isNewDiscovery) {
     const { data: unlockedCosmetics, error: cosmeticError } =
       await supabase.rpc("grant_species_cosmetics", {
         p_species_id: species.id,
@@ -63,10 +67,6 @@ export async function discoverSpeciesFromQR(qrData: string) {
       unlockedCosmetics: unlockedCosmetics ?? [],
       cosmeticError: cosmeticError?.message ?? null,
     };
-  }
-
-  if (insertError) {
-    throw insertError;
   }
 
   // Grant cosmetics associated with the newly discovered animal.

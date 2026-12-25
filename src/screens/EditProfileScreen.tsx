@@ -59,6 +59,7 @@ function InputBox({
   shake,
   children,
   trailing,
+  locked,
 }: {
   focused: boolean;
   status: FieldStatus;
@@ -66,6 +67,7 @@ function InputBox({
   shake: Animated.Value;
   children: ReactNode;
   trailing?: ReactNode;
+  locked?: boolean;
 }) {
   const focus = useRef(new Animated.Value(0)).current;
 
@@ -94,7 +96,9 @@ function InputBox({
       <Animated.View
         style={{ transform: [{ translateX: invalid ? shake : 0 }] }}
       >
-        <Animated.View style={[s.inputWrapper, { borderColor }]}>
+        <Animated.View
+          style={[s.inputWrapper, locked && s.lockedInput, { borderColor }]}
+        >
           {children}
 
           {status === "checking" && (
@@ -172,6 +176,10 @@ export default function EditProfileScreen() {
   const [userId, setUserId] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
 
+  // Profile fields stay locked until Edit is pressed
+  const [isEditing, setIsEditing] = useState(false);
+  const [saved, setSaved] = useState({ displayName: "", username: "" });
+
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -238,6 +246,10 @@ export default function EditProfileScreen() {
         setDisplayName(data.display_name ?? "");
         setUsername(data.username ?? "");
         setOriginalUsername((data.username ?? "").trim().toLowerCase());
+        setSaved({
+          displayName: data.display_name ?? "",
+          username: data.username ?? "",
+        });
       } catch (err: any) {
         console.error("Account settings loading error:", err);
         Alert.alert("Error", err.message ?? "Unable to load your profile.");
@@ -382,6 +394,24 @@ export default function EditProfileScreen() {
     ).start();
   }
 
+  // Clear messages left over from an earlier edit
+  function resetProfileValidation() {
+    setProfileSubmitted(false);
+    setUsernameCheck(null);
+    setTouched((previous) => ({
+      ...previous,
+      displayName: false,
+      username: false,
+    }));
+  }
+
+  function handleCancelEdit() {
+    setDisplayName(saved.displayName);
+    setUsername(saved.username);
+    resetProfileValidation();
+    setIsEditing(false);
+  }
+
   const handleSaveProfile = async () => {
     if (!userId || submitting.current) return;
 
@@ -433,8 +463,9 @@ export default function EditProfileScreen() {
       setDisplayName(cleanDisplayName);
       setUsername(cleanUsername);
       setOriginalUsername(cleanUsername);
-      setUsernameCheck(null);
-      setProfileSubmitted(false);
+      setSaved({ displayName: cleanDisplayName, username: cleanUsername });
+      resetProfileValidation();
+      setIsEditing(false);
 
       Alert.alert("Profile Updated", "Your profile has been saved.");
     } catch (err: any) {
@@ -583,7 +614,9 @@ export default function EditProfileScreen() {
             <View style={s.section}>
               <Text style={s.sectionTitle}>Profile Information</Text>
               <Text style={s.sectionDescription}>
-                Update your display name and username.
+                {isEditing
+                  ? "Update your display name and username."
+                  : "Tap Edit to change your display name or username."}
               </Text>
 
               <Text style={s.label}>Display Name</Text>
@@ -592,6 +625,7 @@ export default function EditProfileScreen() {
                 status={displayNameError ? "invalid" : "default"}
                 message={displayNameError}
                 shake={profileShake}
+                locked={!isEditing}
               >
                 <Feather
                   name="user"
@@ -600,7 +634,7 @@ export default function EditProfileScreen() {
                   style={s.inputIcon}
                 />
                 <TextInput
-                  style={s.input}
+                  style={[s.input, !isEditing && s.lockedText]}
                   value={displayName}
                   onChangeText={setDisplayName}
                   onFocus={() => setFocused("displayName")}
@@ -609,16 +643,17 @@ export default function EditProfileScreen() {
                   placeholderTextColor={C.placeholder}
                   maxLength={40}
                   autoCapitalize="words"
-                  editable={!busy}
+                  editable={isEditing && !busy}
                 />
               </InputBox>
 
               <Text style={s.label}>Username</Text>
               <InputBox
                 focused={focused === "username"}
-                status={usernameStatus}
-                message={usernameMessage}
+                status={isEditing ? usernameStatus : "default"}
+                message={isEditing ? usernameMessage : ""}
                 shake={profileShake}
+                locked={!isEditing}
               >
                 <Feather
                   name="at-sign"
@@ -627,7 +662,7 @@ export default function EditProfileScreen() {
                   style={s.inputIcon}
                 />
                 <TextInput
-                  style={s.input}
+                  style={[s.input, !isEditing && s.lockedText]}
                   value={username}
                   onChangeText={setUsername}
                   onFocus={() => setFocused("username")}
@@ -637,26 +672,56 @@ export default function EditProfileScreen() {
                   maxLength={30}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  editable={!busy}
+                  editable={isEditing && !busy}
                 />
               </InputBox>
 
-              <Pressable
-                style={({ pressed }) => [
-                  s.saveButton,
-                  (busy || !canSaveProfile) && s.disabledButton,
-                  pressed && s.pressedButton,
-                ]}
-                onPress={handleSaveProfile}
-                disabled={busy || !canSaveProfile}
-                accessibilityRole="button"
-              >
-                {savingProfile ? (
-                  <ActivityIndicator color={C.white} />
-                ) : (
-                  <Text style={s.saveButtonText}>Save Profile Changes</Text>
-                )}
-              </Pressable>
+              {isEditing ? (
+                <>
+                  <Pressable
+                    style={({ pressed }) => [
+                      s.saveButton,
+                      (busy || !canSaveProfile) && s.disabledButton,
+                      pressed && s.pressedButton,
+                    ]}
+                    onPress={handleSaveProfile}
+                    disabled={busy || !canSaveProfile}
+                    accessibilityRole="button"
+                  >
+                    {savingProfile ? (
+                      <ActivityIndicator color={C.white} />
+                    ) : (
+                      <Text style={s.saveButtonText}>Save Profile Changes</Text>
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    style={({ pressed }) => [
+                      s.cancelButton,
+                      busy && s.disabledButton,
+                      pressed && s.pressedButton,
+                    ]}
+                    onPress={handleCancelEdit}
+                    disabled={busy}
+                    accessibilityRole="button"
+                  >
+                    <Text style={s.cancelButtonText}>Cancel</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Pressable
+                  style={({ pressed }) => [
+                    s.saveButton,
+                    busy && s.disabledButton,
+                    pressed && s.pressedButton,
+                  ]}
+                  onPress={() => setIsEditing(true)}
+                  disabled={busy}
+                  accessibilityRole="button"
+                >
+                  <Text style={s.saveButtonText}>Edit</Text>
+                </Pressable>
+              )}
             </View>
 
             {/* Change Password */}
@@ -916,6 +981,12 @@ const s = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: C.bg,
   },
+  lockedInput: {
+    backgroundColor: C.pale,
+  },
+  lockedText: {
+    color: C.muted,
+  },
   inputIcon: {
     marginRight: 12,
   },
@@ -964,6 +1035,20 @@ const s = StyleSheet.create({
     backgroundColor: C.teal,
     alignItems: "center",
     justifyContent: "center",
+  },
+  cancelButton: {
+    height: 48,
+    marginTop: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: C.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cancelButtonText: {
+    color: C.muted,
+    fontSize: 15,
+    fontWeight: "700",
   },
   disabledButton: {
     opacity: 0.5,

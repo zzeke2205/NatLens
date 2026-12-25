@@ -46,7 +46,7 @@ const C = {
 const LOK_KAWI_COORDINATES: [number, number] = [116.06925, 5.84942];
 const ZOO_ZOOM = 15.5;
 
-const MAP_STYLE = "https://tiles.openfreemap.org/s/liberty";
+const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 
 type MapSpecies = {
   id: string;
