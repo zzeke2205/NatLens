@@ -971,9 +971,18 @@ export default function ProfileScreen() {
     .sort((a, b) => a.display_order - b.display_order)[0]?.badge_id;
   const showcasedBadge = badges.find((badge) => badge.id === showcasedId);
 
-  const changeTab = (tab: CollectionTab) => {
-    setActiveTab(tab);
+  // Back to the top with "Show more" collapsed. The selected tab is kept.
+  const resetView = useCallback(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
     setExpanded(false);
+  }, []);
+
+  // Runs when you leave the profile page
+  useFocusEffect(useCallback(() => resetView, [resetView]));
+
+  const changeTab = (tab: CollectionTab) => {
+    resetView();
+    setActiveTab(tab);
   };
 
   const openBadges = () => {

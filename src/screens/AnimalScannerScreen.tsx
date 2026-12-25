@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import AnimalScanner from "./AnimalScanner";
+import AnimalScanner from "../components/AnimalScanner";
 
 type AnimalScannerScreenProps = {
   onBack: () => void;

@@ -2,7 +2,7 @@ import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Image,
@@ -96,6 +96,19 @@ export default function HomeScreen() {
 
   const [statsLoading, setStatsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const pageRef = useRef<any>(null);
+  const carouselRef = useRef<any>(null);
+
+  // Back to the starting position when you leave the home page
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        pageRef.current?.scrollTo({ y: 0, animated: false });
+        carouselRef.current?.scrollTo({ x: 0, animated: false });
+      },
+      [],
+    ),
+  );
 
   const recommendedAnimals = useMemo(() => {
     const collectedIds = new Set(collectedSpeciesIds);
@@ -513,6 +526,7 @@ export default function HomeScreen() {
         alwaysBounceVertical={true}
         overScrollMode="always"
         style={s.page}
+        ref={pageRef}
         contentContainerStyle={s.content}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -690,6 +704,7 @@ export default function HomeScreen() {
             bounces={true}
             alwaysBounceHorizontal={true}
             overScrollMode="always"
+            ref={carouselRef}
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={s.carousel}

@@ -2,10 +2,17 @@ import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   Image,
   RefreshControl,
   ScrollView,
@@ -13,6 +20,8 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type StyleProp,
+  type TextStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -54,6 +63,8 @@ type Redemption = {
 };
 
 type Section = "Missions" | "Rewards";
+type MissionFilter = "All" | "In progress" | "Completed";
+type RewardFilter = "All" | "Items" | "Cosmetics";
 
 const C = {
   teal: "#34857B",
@@ -67,8 +78,123 @@ const C = {
   orange: "#FF6A48",
 };
 
+// Remembers what was last shown, so switching tabs doesn't replay animations
+const lastShown = new Map<string, number>();
+
+function ProgressBar({ id, percent }: { id: string; percent: number }) {
+  const width = useRef(new Animated.Value(lastShown.get(id) ?? 0)).current;
+
+  useEffect(() => {
+    lastShown.set(id, percent);
+    Animated.timing(width, {
+      toValue: percent,
+      duration: 600,
+      useNativeDriver: false,
+    }).start();
+  }, [id, percent, width]);
+
+  return (
+    <View style={s.progressTrack}>
+      <Animated.View
+        style={[
+          s.progressFill,
+          {
+            width: width.interpolate({
+              inputRange: [0, 100],
+              outputRange: ["0%", "100%"],
+            }),
+          },
+        ]}
+      />
+    </View>
+  );
+}
+
+type DigitProps = {
+  from: number;
+  to: number;
+  height: number;
+  style: StyleProp<TextStyle>;
+};
+
+function Digit({ from, to, height, style }: DigitProps) {
+  const position = useRef(new Animated.Value(from)).current;
+
+  useEffect(() => {
+    Animated.timing(position, {
+      toValue: to,
+      duration: 800,
+      useNativeDriver: true,
+    }).start();
+  }, [to, position]);
+
+  const translateY = position.interpolate({
+    inputRange: [0, 9],
+    outputRange: [0, -9 * height],
+  });
+
+  return (
+    <View style={{ height, overflow: "hidden" }}>
+      <Animated.View style={{ transform: [{ translateY }] }}>
+        {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+          <Text
+            key={n}
+            allowFontScaling={false}
+            style={[style, { marginTop: 0, height, lineHeight: height }]}
+          >
+            {n}
+          </Text>
+        ))}
+      </Animated.View>
+    </View>
+  );
+}
+
+function Odometer({
+  id,
+  value,
+  height,
+  style,
+}: {
+  id: string;
+  value: number;
+  height: number;
+  style: StyleProp<TextStyle>;
+}) {
+  const [start] = useState(() => lastShown.get(id) ?? 0);
+
+  useEffect(() => {
+    lastShown.set(id, value);
+  }, [id, value]);
+
+  const digits = String(value).split("");
+
+  return (
+    <View
+      style={{ flexDirection: "row" }}
+      accessible
+      accessibilityLabel={String(value)}
+    >
+      {digits.map((digit, index) => {
+        const place = digits.length - 1 - index;
+        return (
+          <Digit
+            key={place}
+            from={Math.floor(start / 10 ** place) % 10}
+            to={Number(digit)}
+            height={height}
+            style={style}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
 export default function MissionsScreen() {
   const [section, setSection] = useState<Section>("Missions");
+  const [missionFilter, setMissionFilter] = useState<MissionFilter>("All");
+  const [rewardFilter, setRewardFilter] = useState<RewardFilter>("All");
 
   const [missions, setMissions] = useState<Mission[]>([]);
   const [progress, setProgress] = useState<UserMission[]>([]);
@@ -94,6 +220,7 @@ export default function MissionsScreen() {
   const missionRequest = useRef(0); // only the newest load may update the screen
   const rewardRequest = useRef(0);
   const syncing = useRef(false);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const loadRewards = useCallback(async () => {
     const request = ++rewardRequest.current;
@@ -387,6 +514,7 @@ export default function MissionsScreen() {
       // Spinners only show on the first visit; later visits refresh quietly
       loadMissions();
       loadRewards();
+      return () => scrollRef.current?.scrollTo({ y: 0, animated: false });
     }, [loadMissions, loadRewards]),
   );
 
@@ -434,7 +562,9 @@ export default function MissionsScreen() {
 
               Alert.alert(
                 "Redemption successful",
-                `You have redeemed ${reward.name}.`,
+                reward.cosmetic_id
+                  ? `${reward.name} is now unlocked.`
+                  : `${reward.name} is waiting for staff approval.`,
               );
             } catch (err) {
               console.error("Reward redemption failed:", err);
@@ -488,17 +618,53 @@ export default function MissionsScreen() {
       );
     }
 
+    const visibleMissions = missions.filter((mission) => {
+      const done = getProgress(mission.id)?.is_completed ?? false;
+      return (
+        missionFilter === "All" || done === (missionFilter === "Completed")
+      );
+    });
+    const completedCount = progress.filter((item) => item.is_completed).length;
+
     return (
       <View style={s.list}>
         <View style={s.summary}>
           <Text style={s.summaryLabel}>YOUR PROGRESS</Text>
-          <Text style={s.summaryValue}>
-            {progress.filter((item) => item.is_completed).length} /{" "}
-            {missions.length} completed
-          </Text>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              marginTop: 5,
+              marginBottom: 10,
+            }}
+          >
+            <Odometer
+              id="completed"
+              value={completedCount}
+              height={26}
+              style={s.summaryValue}
+            />
+            <Text style={[s.summaryValue, { marginTop: 0 }]}>
+              {" "}
+              / {missions.length} completed
+            </Text>
+          </View>
+          <ProgressBar
+            id="summary"
+            percent={(completedCount / missions.length) * 100}
+          />
         </View>
 
-        {[...missions]
+        <FilterRow
+          options={["All", "In progress", "Completed"] as MissionFilter[]}
+          selected={missionFilter}
+          onSelect={setMissionFilter}
+        />
+        {visibleMissions.length === 0 && (
+          <Text style={s.stateText}>No missions in this filter.</Text>
+        )}
+
+        {[...visibleMissions]
           .sort((a, b) => {
             const aCompleted = getProgress(a.id)?.is_completed ?? false;
             const bCompleted = getProgress(b.id)?.is_completed ?? false;
@@ -539,9 +705,7 @@ export default function MissionsScreen() {
                   </Text>
                 </View>
 
-                <View style={s.progressTrack}>
-                  <View style={[s.progressFill, { width: `${percentage}%` }]} />
-                </View>
+                <ProgressBar id={mission.id} percent={percentage} />
 
                 <View style={s.rewardRow}>
                   <Text style={s.rewardText}>
@@ -584,31 +748,52 @@ export default function MissionsScreen() {
       );
     }
 
+    const visibleRewards = rewards.filter(
+      (reward) =>
+        rewardFilter === "All" ||
+        Boolean(reward.cosmetic_id) === (rewardFilter === "Cosmetics"),
+    );
+
     return (
       <View style={s.list}>
         <View style={s.balanceCard}>
           <Text style={s.balanceLabel}>YOUR TOKEN BALANCE</Text>
-          <Text style={s.balanceValue}>🟠 {tokenBalance}</Text>
+          <View
+            style={{ flexDirection: "row", alignItems: "center", marginTop: 8 }}
+          >
+            <Text style={[s.balanceValue, { marginTop: 0 }]}>🟠 </Text>
+            <Odometer
+              id="tokens"
+              value={tokenBalance}
+              height={38}
+              style={s.balanceValue}
+            />
+          </View>
           <Text style={s.balanceHint}>
             Earn more tokens by completing missions.
           </Text>
         </View>
 
+        <FilterRow
+          options={["All", "Items", "Cosmetics"] as RewardFilter[]}
+          selected={rewardFilter}
+          onSelect={setRewardFilter}
+        />
+
         <Text style={s.sectionTitle}>Available Rewards</Text>
 
-        {rewards.length === 0 ? (
+        {visibleRewards.length === 0 ? (
           <View style={s.stateContainer}>
             <Text style={s.emptyIcon}>🎁</Text>
             <Text style={s.stateTitle}>No rewards available</Text>
             <Text style={s.stateText}>Check back later for new rewards.</Text>
           </View>
         ) : (
-          rewards.map((reward) => {
+          visibleRewards.map((reward) => {
             const outOfStock =
               reward.stock_quantity !== null && reward.stock_quantity <= 0;
 
             const insufficientTokens = tokenBalance < reward.token_cost;
-
             const isRedeeming = redeemingId === reward.id;
 
             return (
@@ -731,6 +916,7 @@ export default function MissionsScreen() {
       <StatusBar style="light" />
       <ScrollView
         style={s.page}
+        ref={scrollRef}
         contentContainerStyle={s.scrollContent}
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical
@@ -767,6 +953,7 @@ export default function MissionsScreen() {
               onPress={() => {
                 setShowAllRedemptions(false);
                 setSection(item);
+                scrollRef.current?.scrollTo({ y: 0, animated: false });
               }}
             >
               <Text style={[s.tabText, section === item && s.activeTabText]}>
@@ -779,6 +966,45 @@ export default function MissionsScreen() {
         {section === "Missions" ? renderMissions() : renderRewards()}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+function FilterRow<T extends string>({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: T[];
+  selected: T;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    <View
+      style={[s.tabs, { marginHorizontal: 0, marginTop: 0, marginBottom: 0 }]}
+    >
+      {options.map((option) => (
+        <TouchableOpacity
+          key={option}
+          style={[
+            s.tab,
+            { paddingVertical: 8 },
+            selected === option && s.activeTab,
+          ]}
+          onPress={() => onSelect(option)}
+          accessibilityState={{ selected: selected === option }}
+        >
+          <Text
+            style={[
+              s.tabText,
+              { fontSize: 12 },
+              selected === option && s.activeTabText,
+            ]}
+          >
+            {option}
+          </Text>
+        </TouchableOpacity>
+      ))}
+    </View>
   );
 }
 

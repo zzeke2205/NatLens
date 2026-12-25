@@ -21,6 +21,8 @@ import {
 } from "react-native";
 import Animated, {
   Easing,
+  FadeIn,
+  FadeOut,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -290,6 +292,8 @@ export default function ZooDexScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const hasLoaded = useRef(false);
+  const scrollRef = useRef<any>(null);
+  const [showTopButton, setShowTopButton] = useState(false);
 
   // Changes each time the tab is opened, which replays the progress animation
   const [playKey, setPlayKey] = useState(0);
@@ -551,6 +555,11 @@ export default function ZooDexScreen() {
         contentContainerStyle={s.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        ref={scrollRef}
+        onScroll={(event) =>
+          setShowTopButton(event.nativeEvent.contentOffset.y > 400)
+        }
+        scrollEventThrottle={16}
         bounces={true}
         alwaysBounceVertical={true}
         overScrollMode="always"
@@ -785,6 +794,26 @@ export default function ZooDexScreen() {
           <View style={s.bottomSpacing} />
         </View>
       </ScrollView>
+
+      {showTopButton && (
+        <Animated.View
+          entering={FadeIn}
+          exiting={FadeOut}
+          style={s.topButtonPosition}
+        >
+          <PressableScale
+            style={s.topButton}
+            pressedScale={0.9}
+            onPress={() =>
+              scrollRef.current?.scrollTo({ y: 0, animated: true })
+            }
+            accessibilityRole="button"
+            accessibilityLabel="Go to top"
+          >
+            <Ionicons name="arrow-up" size={24} color={C.teal} />
+          </PressableScale>
+        </Animated.View>
+      )}
 
       {/* Filters & Sort bottom sheet */}
       <Modal
@@ -1308,6 +1337,26 @@ const s = StyleSheet.create({
     color: C.white,
     fontSize: 14,
     fontWeight: "800",
+  },
+  topButtonPosition: {
+    position: "absolute",
+    right: 18,
+    bottom: 18,
+  },
+  topButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.border,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 6,
+    shadowColor: C.text,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
   },
 
   // ==========================================

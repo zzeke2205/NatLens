@@ -194,12 +194,14 @@ export default function RedemptionManagementScreen() {
 
               error = rpcError;
             } else {
-              const { error: updateError } = await supabase
-                .from("redemptions")
-                .update({ status: newStatus })
-                .eq("id", redemption.id);
+              const { error: rpcError } = await supabase.rpc(
+                "fulfill_redemption",
+                {
+                  p_redemption_id: redemption.id,
+                },
+              );
 
-              error = updateError;
+              error = rpcError;
             }
 
             setUpdatingId(null);

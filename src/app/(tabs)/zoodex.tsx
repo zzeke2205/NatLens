@@ -1,4 +1,4 @@
-import ZooDexScreen from "@/components/ZooDexScreen";
+import ZooDexScreen from "@/screens/ZooDexScreen";
 
 export default function ZooDexPage() {
   return <ZooDexScreen />;

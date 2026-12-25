@@ -1,4 +1,4 @@
-import AnimalScannerScreen from "@/components/AnimalScannerScreen";
+import AnimalScannerScreen from "@/screens/AnimalScannerScreen";
 import { useRouter } from "expo-router";
 
 export default function ScannerRoute() {

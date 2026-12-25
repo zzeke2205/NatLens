@@ -1,6 +1,6 @@
 import LegalDocumentScreen, {
   LegalSection,
-} from "@/components/LegalDocumentScreen";
+} from "@/screens/LegalDocumentScreen";
 
 const sections: LegalSection[] = [
   {
