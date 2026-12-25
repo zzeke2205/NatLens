@@ -433,13 +433,13 @@ export default function MissionManagementScreen() {
       ) : null}
       {form[field] ? (
         <TouchableOpacity
-          style={styles.removeButton}
+          style={s.removeButton}
           onPress={() => {
             updateField(field, "");
             setIosDate(null);
           }}
         >
-          <Text style={styles.removeText}>Clear {label.toLowerCase()}</Text>
+          <Text style={s.removeText}>Clear {label.toLowerCase()}</Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -447,18 +447,18 @@ export default function MissionManagementScreen() {
 
   if (loading || !isStaff) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView style={s.safe}>
         <Stack.Screen options={{ headerShown: false }} />
         <StatusBar style="dark" />
         <Header title="Mission Management" onBack={goBack} />
-        <View style={styles.center}>
+        <View style={s.center}>
           {loading ? (
             <ActivityIndicator size="large" color={C.teal} />
           ) : (
             <>
               <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
-              <Text style={styles.emptyTitle}>Access Denied</Text>
-              <Text style={styles.muted}>
+              <Text style={s.emptyTitle}>Access Denied</Text>
+              <Text style={s.muted}>
                 You do not have permission to manage missions.
               </Text>
             </>
@@ -469,30 +469,30 @@ export default function MissionManagementScreen() {
   }
 
   return (
-    <View style={styles.flex}>
-      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+    <View style={s.flex}>
+      <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
         <Stack.Screen
           options={{ headerShown: false, gestureEnabled: !showForm }}
         />
         <StatusBar style="dark" />
-        <View style={styles.screen}>
+        <View style={s.screen}>
           <Header title="Mission Management" onBack={goBack}>
             <TouchableOpacity
-              style={styles.addButton}
+              style={s.addButton}
               onPress={() => openForm(emptyForm, null)}
               accessibilityRole="button"
               accessibilityLabel="Add new mission"
             >
               <Ionicons name="add" size={18} color={C.white} />
-              <Text style={styles.buttonText}>Add</Text>
+              <Text style={s.buttonText}>Add</Text>
             </TouchableOpacity>
           </Header>
 
-          <View style={styles.toolbar}>
-            <View style={styles.searchBox}>
+          <View style={s.toolbar}>
+            <View style={s.searchBox}>
               <Ionicons name="search-outline" size={19} color={C.muted} />
               <TextInput
-                style={styles.searchInput}
+                style={s.searchInput}
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search mission title"
@@ -527,7 +527,7 @@ export default function MissionManagementScreen() {
             data={visible}
             keyExtractor={(m) => m.id}
             contentContainerStyle={[
-              styles.list,
+              s.list,
               { paddingBottom: insets.bottom + 24 },
             ]}
             keyboardShouldPersistTaps="handled"
@@ -540,12 +540,12 @@ export default function MissionManagementScreen() {
               />
             }
             ListEmptyComponent={
-              <View style={styles.empty}>
+              <View style={s.empty}>
                 <Ionicons name="flag-outline" size={40} color={C.muted} />
-                <Text style={styles.emptyTitle}>
+                <Text style={s.emptyTitle}>
                   {missions.length === 0 ? "No missions yet" : "No matches"}
                 </Text>
-                <Text style={styles.muted}>
+                <Text style={s.muted}>
                   {missions.length === 0
                     ? "Tap Add to create the first mission."
                     : "Try another title or filter."}
@@ -554,47 +554,42 @@ export default function MissionManagementScreen() {
             }
             renderItem={({ item }) => (
               <TouchableOpacity
-                style={styles.card}
+                style={s.card}
                 onPress={() => startEditing(item)}
                 accessibilityRole="button"
                 accessibilityLabel={`Edit ${item.title}`}
               >
-                <View style={[styles.thumbnail, styles.thumbnailEmpty]}>
+                <View style={[s.thumbnail, s.thumbnailEmpty]}>
                   <Ionicons name="flag-outline" size={24} color={C.teal} />
                 </View>
-                <View style={styles.flex}>
-                  <Text style={styles.name} numberOfLines={1}>
+                <View style={s.flex}>
+                  <Text style={s.name} numberOfLines={1}>
                     {item.title}
                   </Text>
-                  <Text style={styles.subtitle} numberOfLines={1}>
+                  <Text style={s.subtitle} numberOfLines={1}>
                     {targetLabel(item)}
                   </Text>
-                  <Text style={styles.subtitle}>
+                  <Text style={s.subtitle}>
                     {item.points_reward} points, {item.token_reward} tokens
                   </Text>
-                  <View style={styles.metaRow}>
-                    <View
-                      style={[
-                        styles.badge,
-                        item.is_active && styles.badgeActive,
-                      ]}
-                    >
+                  <View style={s.metaRow}>
+                    <View style={[s.badge, item.is_active && s.badgeActive]}>
                       <Text
                         style={[
-                          styles.badgeText,
-                          item.is_active && styles.badgeTextActive,
+                          s.badgeText,
+                          item.is_active && s.badgeTextActive,
                         ]}
                       >
                         {item.is_active ? "Active" : "Inactive"}
                       </Text>
                     </View>
-                    <Text style={styles.meta} numberOfLines={1}>
+                    <Text style={s.meta} numberOfLines={1}>
                       {scheduleLabel(item)}
                     </Text>
                   </View>
                 </View>
                 <TouchableOpacity
-                  style={styles.iconButton}
+                  style={s.iconButton}
                   onPress={() => setMenu(item)}
                   accessibilityRole="button"
                   accessibilityLabel={`More actions for ${item.title}`}
@@ -612,22 +607,19 @@ export default function MissionManagementScreen() {
       </SafeAreaView>
 
       {showForm && (
-        <SafeAreaView
-          style={styles.overlayFill}
-          edges={["top", "left", "right"]}
-        >
+        <SafeAreaView style={s.overlayFill} edges={["top", "left", "right"]}>
           <Header
             title={editingId ? "Edit Mission" : "Add Mission"}
             onBack={requestCloseForm}
             icon="close"
           />
           <KeyboardAvoidingView
-            style={styles.screen}
+            style={s.screen}
             behavior={Platform.OS === "ios" ? "padding" : "height"}
           >
             <ScrollView
               ref={formScroll}
-              contentContainerStyle={styles.formContent}
+              contentContainerStyle={s.formContent}
               keyboardShouldPersistTaps="handled"
             >
               <Section title="Basics">
@@ -678,8 +670,8 @@ export default function MissionManagementScreen() {
                   />
                 )}
                 {form.mission_type === TYPE.category && (
-                  <View style={styles.field}>
-                    <Text style={styles.label}>Category *</Text>
+                  <View style={s.field}>
+                    <Text style={s.label}>Category *</Text>
                     <Chips
                       options={categories.map((c) => ({
                         value: c.id,
@@ -689,7 +681,7 @@ export default function MissionManagementScreen() {
                       onSelect={(id) => updateField("target_category_id", id)}
                     />
                     {errors.target_category_id && (
-                      <Text style={styles.errorText}>
+                      <Text style={s.errorText}>
                         {errors.target_category_id}
                       </Text>
                     )}
@@ -730,7 +722,7 @@ export default function MissionManagementScreen() {
               </Section>
 
               <Section title="Schedule">
-                <Text style={[styles.muted, styles.field]}>
+                <Text style={[s.muted, s.field]}>
                   Optional. Times use this device's time zone.
                 </Text>
                 {dateField("start_at", "Start Date")}
@@ -738,10 +730,10 @@ export default function MissionManagementScreen() {
               </Section>
 
               <Section title="Visibility">
-                <View style={styles.row}>
-                  <View style={styles.flex}>
-                    <Text style={styles.label}>Active Mission</Text>
-                    <Text style={styles.muted}>
+                <View style={s.row}>
+                  <View style={s.flex}>
+                    <Text style={s.label}>Active Mission</Text>
+                    <Text style={s.muted}>
                       Visitors can access it within its scheduled dates.
                     </Text>
                   </View>
@@ -755,34 +747,25 @@ export default function MissionManagementScreen() {
             </ScrollView>
 
             <View
-              style={[
-                styles.footer,
-                { paddingBottom: Math.max(insets.bottom, 14) },
-              ]}
+              style={[s.footer, { paddingBottom: Math.max(insets.bottom, 14) }]}
             >
               {Object.values(errors).some(Boolean) && (
-                <Text style={styles.footerError}>
-                  Fix the highlighted fields.
-                </Text>
+                <Text style={s.footerError}>Fix the highlighted fields.</Text>
               )}
-              <View style={styles.footerButtons}>
+              <View style={s.footerButtons}>
                 <TouchableOpacity
-                  style={styles.secondary}
+                  style={s.secondary}
                   onPress={requestCloseForm}
                   disabled={saving}
                 >
-                  <Text style={styles.secondaryText}>Cancel</Text>
+                  <Text style={s.secondaryText}>Cancel</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[
-                    styles.primary,
-                    styles.flex,
-                    saving && styles.disabled,
-                  ]}
+                  style={[s.primary, s.flex, saving && s.disabled]}
                   onPress={handleSave}
                   disabled={saving}
                 >
-                  <Text style={styles.buttonText}>
+                  <Text style={s.buttonText}>
                     {saving ? "Saving..." : "Save Mission"}
                   </Text>
                 </TouchableOpacity>
@@ -793,24 +776,18 @@ export default function MissionManagementScreen() {
       )}
 
       {pickingSpecies && (
-        <KeyboardAvoidingView
-          style={[styles.overlayFill, styles.dim]}
-          behavior="padding"
-        >
+        <KeyboardAvoidingView style={[s.overlayFill, s.dim]} behavior="padding">
           <Pressable
-            style={styles.flex}
+            style={s.flex}
             onPress={() => setPickingSpecies(false)}
             accessibilityLabel="Close"
           />
           <View
-            style={[
-              styles.sheet,
-              { paddingBottom: Math.max(insets.bottom, 16) },
-            ]}
+            style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}
           >
-            <Text style={styles.sheetTitle}>Select species</Text>
+            <Text style={s.sheetTitle}>Select species</Text>
             <TextInput
-              style={styles.input}
+              style={s.input}
               value={speciesQuery}
               onChangeText={setSpeciesQuery}
               placeholder="Search by common name"
@@ -818,7 +795,7 @@ export default function MissionManagementScreen() {
               autoCorrect={false}
             />
             <FlatList
-              style={styles.results}
+              style={s.results}
               data={species.filter((s) =>
                 s.common_name
                   .toLowerCase()
@@ -827,7 +804,7 @@ export default function MissionManagementScreen() {
               keyExtractor={(s) => s.id}
               keyboardShouldPersistTaps="handled"
               ListEmptyComponent={
-                <Text style={styles.muted}>No species found.</Text>
+                <Text style={s.muted}>No species found.</Text>
               }
               renderItem={({ item }) => (
                 <MenuItem
@@ -849,29 +826,26 @@ export default function MissionManagementScreen() {
               )}
             />
             <TouchableOpacity
-              style={[styles.secondary, styles.spaced]}
+              style={[s.secondary, s.spaced]}
               onPress={() => setPickingSpecies(false)}
             >
-              <Text style={styles.secondaryText}>Close</Text>
+              <Text style={s.secondaryText}>Close</Text>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
       )}
 
       {menu && (
-        <View style={[styles.overlayFill, styles.dim]}>
+        <View style={[s.overlayFill, s.dim]}>
           <Pressable
-            style={styles.flex}
+            style={s.flex}
             onPress={() => setMenu(null)}
             accessibilityLabel="Close menu"
           />
           <View
-            style={[
-              styles.sheet,
-              { paddingBottom: Math.max(insets.bottom, 16) },
-            ]}
+            style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}
           >
-            <Text style={styles.sheetTitle} numberOfLines={1}>
+            <Text style={s.sheetTitle} numberOfLines={1}>
               {menu.title}
             </Text>
             <MenuItem
@@ -891,10 +865,10 @@ export default function MissionManagementScreen() {
               onPress={() => confirmToggle(menu)}
             />
             <TouchableOpacity
-              style={[styles.secondary, styles.spaced]}
+              style={[s.secondary, s.spaced]}
               onPress={() => setMenu(null)}
             >
-              <Text style={styles.secondaryText}>Close</Text>
+              <Text style={s.secondaryText}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -915,16 +889,16 @@ function Header({
   children?: ReactNode;
 }) {
   return (
-    <View style={styles.header}>
+    <View style={s.header}>
       <TouchableOpacity
-        style={styles.iconButton}
+        style={s.iconButton}
         onPress={onBack}
         accessibilityRole="button"
         accessibilityLabel={icon === "close" ? "Close" : "Go back"}
       >
         <Ionicons name={icon} size={24} color={C.text} />
       </TouchableOpacity>
-      <Text style={styles.headerTitle} numberOfLines={1}>
+      <Text style={s.headerTitle} numberOfLines={1}>
         {title}
       </Text>
       {children}
@@ -934,8 +908,8 @@ function Header({
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
+    <View style={s.section}>
+      <Text style={s.sectionTitle}>{title}</Text>
       {children}
     </View>
   );
@@ -951,20 +925,18 @@ function Segmented<T extends string>({
   onSelect: (value: T) => void;
 }) {
   return (
-    <View style={styles.segmented}>
+    <View style={s.segmented}>
       {options.map((option) => {
         const active = option === selected;
         return (
           <TouchableOpacity
             key={option}
-            style={[styles.segment, active && styles.segmentActive]}
+            style={[s.segment, active && s.segmentActive]}
             onPress={() => onSelect(option)}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
           >
-            <Text
-              style={[styles.segmentText, active && styles.segmentTextActive]}
-            >
+            <Text style={[s.segmentText, active && s.segmentTextActive]}>
               {option}
             </Text>
           </TouchableOpacity>
@@ -986,20 +958,18 @@ function Chips({
   wrap?: boolean;
 }) {
   return (
-    <View
-      style={[styles.chipRow, !wrap && { flexWrap: "nowrap", marginBottom: 0 }]}
-    >
+    <View style={[s.chipRow, !wrap && { flexWrap: "nowrap", marginBottom: 0 }]}>
       {options.map((option) => {
         const active = option.value === selected;
         return (
           <TouchableOpacity
             key={option.value}
-            style={[styles.chip, active && styles.chipSelected]}
+            style={[s.chip, active && s.chipSelected]}
             onPress={() => onSelect(option.value)}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
           >
-            <Text style={[styles.chipText, active && styles.chipTextSelected]}>
+            <Text style={[s.chipText, active && s.chipTextSelected]}>
               {option.label}
             </Text>
           </TouchableOpacity>
@@ -1021,19 +991,19 @@ function SelectField({
   error?: string;
 }) {
   return (
-    <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+    <View style={s.field}>
+      <Text style={s.label}>{label}</Text>
       <TouchableOpacity
-        style={[styles.input, styles.row, error ? styles.inputError : null]}
+        style={[s.input, s.row, error ? s.inputError : null]}
         onPress={onPress}
         accessibilityRole="button"
       >
-        <Text style={[styles.flex, { color: value ? C.text : C.muted }]}>
+        <Text style={[s.flex, { color: value ? C.text : C.muted }]}>
           {value || "Select"}
         </Text>
         <Ionicons name="chevron-down" size={18} color={C.teal} />
       </TouchableOpacity>
-      {error && <Text style={styles.errorText}>{error}</Text>}
+      {error && <Text style={s.errorText}>{error}</Text>}
     </View>
   );
 }
@@ -1051,12 +1021,12 @@ function MenuItem({
 }) {
   return (
     <TouchableOpacity
-      style={styles.menuItem}
+      style={s.menuItem}
       onPress={onPress}
       accessibilityRole="button"
     >
       <Ionicons name={icon} size={22} color={destructive ? C.red : C.teal} />
-      <Text style={[styles.menuItemText, destructive && { color: C.red }]}>
+      <Text style={[s.menuItemText, destructive && { color: C.red }]}>
         {label}
       </Text>
     </TouchableOpacity>
@@ -1079,14 +1049,10 @@ function Field({
   error?: string;
 }) {
   return (
-    <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+    <View style={s.field}>
+      <Text style={s.label}>{label}</Text>
       <TextInput
-        style={[
-          styles.input,
-          multiline && styles.multiline,
-          error ? styles.inputError : null,
-        ]}
+        style={[s.input, multiline && s.multiline, error ? s.inputError : null]}
         value={value}
         onChangeText={onChange}
         multiline={multiline}
@@ -1095,12 +1061,15 @@ function Field({
         placeholder={`Enter ${label.replace(" *", "").toLowerCase()}`}
         placeholderTextColor={C.muted}
       />
-      {error && <Text style={styles.errorText}>{error}</Text>}
+      {error && <Text style={s.errorText}>{error}</Text>}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   safe: { flex: 1, backgroundColor: C.white },
   screen: { flex: 1, backgroundColor: C.bg },
   flex: { flex: 1 },
@@ -1114,6 +1083,9 @@ const styles = StyleSheet.create({
   },
   muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
 
+  // ==========================================
+  // HEADER & NAVIGATION
+  // ==========================================
   header: {
     height: 56,
     flexDirection: "row",
@@ -1148,6 +1120,9 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: C.white, fontWeight: "800" },
 
+  // ==========================================
+  // SEARCH & FILTERS
+  // ==========================================
   toolbar: { padding: 16, paddingBottom: 8, gap: 10 },
   searchBox: {
     height: 46,
@@ -1178,6 +1153,9 @@ const styles = StyleSheet.create({
   segmentText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
   segmentTextActive: { color: C.teal, fontWeight: "800" },
 
+  // ==========================================
+  // ANIMAL LIST
+  // ==========================================
   list: { padding: 16, paddingTop: 8 },
   card: {
     flexDirection: "row",
@@ -1214,6 +1192,9 @@ const styles = StyleSheet.create({
   empty: { alignItems: "center", paddingTop: 60, gap: 6 },
   emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
 
+  // ==========================================
+  // FORM OVERLAY & LAYOUT
+  // ==========================================
   overlayFill: {
     position: "absolute",
     top: 0,
@@ -1239,6 +1220,12 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   field: { marginBottom: 14 },
+  row: { flexDirection: "row", alignItems: "center", gap: 12 },
+  spaced: { marginTop: 14 },
+
+  // ==========================================
+  // FORM FIELDS & VALIDATION
+  // ==========================================
   label: { fontSize: 13, fontWeight: "700", color: C.text, marginBottom: 7 },
   input: {
     borderWidth: 1,
@@ -1252,6 +1239,10 @@ const styles = StyleSheet.create({
   inputError: { borderColor: C.red, backgroundColor: C.redPale },
   errorText: { color: C.red, fontSize: 12, marginTop: 5 },
   multiline: { height: 110 },
+
+  // ==========================================
+  // TAGS & CATEGORY SELECTION
+  // ==========================================
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
   chip: {
     minHeight: 38,
@@ -1265,6 +1256,10 @@ const styles = StyleSheet.create({
   chipSelected: { backgroundColor: C.teal, borderColor: C.teal },
   chipText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
   chipTextSelected: { color: C.white },
+
+  // ==========================================
+  // IMAGE PREVIEW
+  // ==========================================
   preview: {
     width: "100%",
     aspectRatio: 1,
@@ -1272,6 +1267,10 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     backgroundColor: C.chip,
   },
+
+  // ==========================================
+  // FORM ACTIONS
+  // ==========================================
   outlineButton: {
     height: 46,
     flexDirection: "row",
@@ -1292,8 +1291,10 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   removeText: { color: C.red, fontWeight: "800" },
-  row: { flexDirection: "row", alignItems: "center", gap: 12 },
 
+  // ==========================================
+  // FOOTER & SUBMISSION BUTTONS
+  // ==========================================
   footer: {
     paddingHorizontal: 16,
     paddingTop: 12,
@@ -1321,8 +1322,10 @@ const styles = StyleSheet.create({
   },
   secondaryText: { color: C.teal, fontWeight: "800" },
   disabled: { opacity: 0.5 },
-  spaced: { marginTop: 14 },
 
+  // ==========================================
+  // BOTTOM SHEET & MENU
+  // ==========================================
   sheet: {
     maxHeight: "80%",
     backgroundColor: C.white,
@@ -1345,6 +1348,10 @@ const styles = StyleSheet.create({
     borderBottomColor: C.border,
   },
   menuItemText: { flex: 1, fontSize: 14, fontWeight: "700", color: C.text },
+
+  // ==========================================
+  // SEARCH RESULTS & OWNER INFORMATION
+  // ==========================================
   results: { flexGrow: 0, flexShrink: 1, maxHeight: 260, marginTop: 8 },
   owner: {
     padding: 12,

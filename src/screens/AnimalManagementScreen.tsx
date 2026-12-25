@@ -822,23 +822,21 @@ export default function AnimalManagementScreen() {
     const tags = habitatTags.filter((tag) => tag.tag_type === tagType);
 
     return (
-      <View style={styles.tagSection}>
-        <Text style={styles.label}>{title}</Text>
+      <View style={s.tagSection}>
+        <Text style={s.label}>{title}</Text>
 
-        <View style={styles.chipRow}>
+        <View style={s.chipRow}>
           {tags.map((tag) => {
             const selected = selectedIds.includes(tag.id);
 
             return (
               <TouchableOpacity
                 key={tag.id}
-                style={[styles.chip, selected && styles.chipSelected]}
+                style={[s.chip, selected && s.chipSelected]}
                 accessibilityState={{ selected }}
                 onPress={() => toggleTag(tag)}
               >
-                <Text
-                  style={[styles.chipText, selected && styles.chipTextSelected]}
-                >
+                <Text style={[s.chipText, selected && s.chipTextSelected]}>
                   {selected ? "✓ " : ""}
                   {tag.name}
                 </Text>
@@ -847,13 +845,13 @@ export default function AnimalManagementScreen() {
           })}
 
           {tags.length === 0 && (
-            <Text style={styles.muted}>No tags available yet.</Text>
+            <Text style={s.muted}>No tags available yet.</Text>
           )}
         </View>
 
-        <View style={styles.createTagRow}>
+        <View style={s.createTagRow}>
           <TextInput
-            style={[styles.input, styles.tagInput]}
+            style={[s.input, s.tagInput]}
             value={newTagValue}
             onChangeText={setNewTagValue}
             placeholder="Create a new tag..."
@@ -866,13 +864,13 @@ export default function AnimalManagementScreen() {
 
           <TouchableOpacity
             style={[
-              styles.addTagButton,
-              creatingTag === tagType && styles.disabledButton,
+              s.addTagButton,
+              creatingTag === tagType && s.disabledButton,
             ]}
             onPress={() => createTag(tagType)}
             disabled={creatingTag !== null}
           >
-            <Text style={styles.buttonText}>
+            <Text style={s.buttonText}>
               {creatingTag === tagType ? "..." : "Add"}
             </Text>
           </TouchableOpacity>
@@ -982,22 +980,22 @@ export default function AnimalManagementScreen() {
 
   if (loading || !isStaff) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView style={s.safe}>
         <Stack.Screen options={{ headerShown: false }} />
         <StatusBar style="dark" />
         <Header title="Animal Management" onBack={goBack} />
 
-        <View style={styles.center}>
+        <View style={s.center}>
           {loading ? (
             <>
               <ActivityIndicator size="large" color={C.teal} />
-              <Text style={styles.muted}>Checking staff access...</Text>
+              <Text style={s.muted}>Checking staff access...</Text>
             </>
           ) : (
             <>
               <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
-              <Text style={styles.emptyTitle}>Access Denied</Text>
-              <Text style={styles.muted}>
+              <Text style={s.emptyTitle}>Access Denied</Text>
+              <Text style={s.muted}>
                 You do not have permission to access animal management.
               </Text>
             </>
@@ -1008,32 +1006,32 @@ export default function AnimalManagementScreen() {
   }
 
   return (
-    <View style={styles.flex}>
-      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+    <View style={s.flex}>
+      <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
         <Stack.Screen
           options={{ headerShown: false, gestureEnabled: !showForm }}
         />
         <StatusBar style="dark" />
 
-        <View style={styles.screen}>
+        <View style={s.screen}>
           <Header title="Animal Management" onBack={goBack}>
             <TouchableOpacity
-              style={styles.addButton}
+              style={s.addButton}
               onPress={startNewAnimal}
               accessibilityRole="button"
               accessibilityLabel="Add new animal"
             >
               <Ionicons name="add" size={18} color={C.white} />
-              <Text style={styles.buttonText}>Add</Text>
+              <Text style={s.buttonText}>Add</Text>
             </TouchableOpacity>
           </Header>
 
           {/* Search and filter */}
-          <View style={styles.toolbar}>
-            <View style={styles.searchBox}>
+          <View style={s.toolbar}>
+            <View style={s.searchBox}>
               <Ionicons name="search-outline" size={19} color={C.muted} />
               <TextInput
-                style={styles.searchInput}
+                style={s.searchInput}
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search common or scientific name"
@@ -1053,23 +1051,20 @@ export default function AnimalManagementScreen() {
               )}
             </View>
 
-            <View style={styles.segmented}>
+            <View style={s.segmented}>
               {PUBLISH_FILTERS.map((filter) => {
                 const active = publishFilter === filter;
 
                 return (
                   <TouchableOpacity
                     key={filter}
-                    style={[styles.segment, active && styles.segmentActive]}
+                    style={[s.segment, active && s.segmentActive]}
                     onPress={() => setPublishFilter(filter)}
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
                   >
                     <Text
-                      style={[
-                        styles.segmentText,
-                        active && styles.segmentTextActive,
-                      ]}
+                      style={[s.segmentText, active && s.segmentTextActive]}
                     >
                       {filter} ({filterCounts[filter]})
                     </Text>
@@ -1080,8 +1075,8 @@ export default function AnimalManagementScreen() {
 
             <TouchableOpacity
               style={[
-                styles.locationFilter,
-                onlyUnlocated && styles.locationFilterActive,
+                s.locationFilter,
+                onlyUnlocated && s.locationFilterActive,
               ]}
               onPress={() => setOnlyUnlocated((previous) => !previous)}
               accessibilityRole="button"
@@ -1094,8 +1089,8 @@ export default function AnimalManagementScreen() {
               />
               <Text
                 style={[
-                  styles.segmentText,
-                  onlyUnlocated && styles.locationFilterTextActive,
+                  s.segmentText,
+                  onlyUnlocated && s.locationFilterTextActive,
                 ]}
               >
                 No location ({unlocatedCount})
@@ -1107,7 +1102,7 @@ export default function AnimalManagementScreen() {
             data={visibleAnimals}
             keyExtractor={(animal) => animal.id}
             contentContainerStyle={[
-              styles.list,
+              s.list,
               { paddingBottom: insets.bottom + 24 },
             ]}
             keyboardShouldPersistTaps="handled"
@@ -1120,12 +1115,12 @@ export default function AnimalManagementScreen() {
               />
             }
             ListEmptyComponent={
-              <View style={styles.empty}>
+              <View style={s.empty}>
                 <Ionicons name="paw-outline" size={40} color={C.muted} />
-                <Text style={styles.emptyTitle}>
+                <Text style={s.emptyTitle}>
                   {animals.length === 0 ? "No animals yet" : "No matches"}
                 </Text>
-                <Text style={styles.muted}>
+                <Text style={s.muted}>
                   {animals.length === 0
                     ? "Tap Add to create the first record."
                     : "Try another name or filter."}
@@ -1134,7 +1129,7 @@ export default function AnimalManagementScreen() {
             }
             renderItem={({ item }) => (
               <TouchableOpacity
-                style={styles.animalCard}
+                style={s.animalCard}
                 onPress={() => startEditing(item)}
                 accessibilityRole="button"
                 accessibilityLabel={`Edit ${item.common_name}`}
@@ -1142,45 +1137,45 @@ export default function AnimalManagementScreen() {
                 {item.cover_image_url ? (
                   <Image
                     source={{ uri: item.cover_image_url }}
-                    style={styles.thumbnail}
+                    style={s.thumbnail}
                   />
                 ) : (
-                  <View style={[styles.thumbnail, styles.thumbnailEmpty]}>
+                  <View style={[s.thumbnail, s.thumbnailEmpty]}>
                     <Ionicons name="image-outline" size={24} color={C.muted} />
                   </View>
                 )}
 
-                <View style={styles.flex}>
-                  <Text style={styles.animalName} numberOfLines={1}>
+                <View style={s.flex}>
+                  <Text style={s.animalName} numberOfLines={1}>
                     {item.common_name}
                   </Text>
-                  <Text style={styles.scientificName} numberOfLines={1}>
+                  <Text style={s.scientificName} numberOfLines={1}>
                     {item.scientific_name}
                   </Text>
 
-                  <View style={styles.metaRow}>
+                  <View style={s.metaRow}>
                     <StatusBadge published={item.is_published} />
-                    <Text style={styles.category} numberOfLines={1}>
+                    <Text style={s.category} numberOfLines={1}>
                       {categoryName(item.category_id)}
                     </Text>
                   </View>
                   {hasNoLocation(item) && (
-                    <View style={styles.noLocation}>
+                    <View style={s.noLocation}>
                       <Ionicons
                         name="location-outline"
                         size={13}
                         color={C.red}
                       />
-                      <Text style={styles.noLocationText}>No location set</Text>
+                      <Text style={s.noLocationText}>No location set</Text>
                     </View>
                   )}
                 </View>
 
                 {openingId === item.id ? (
-                  <ActivityIndicator color={C.teal} style={styles.iconButton} />
+                  <ActivityIndicator color={C.teal} style={s.iconButton} />
                 ) : (
                   <TouchableOpacity
-                    style={styles.iconButton}
+                    style={s.iconButton}
                     onPress={() => setMenuAnimal(item)}
                     accessibilityRole="button"
                     accessibilityLabel={`More actions for ${item.common_name}`}
@@ -1200,10 +1195,7 @@ export default function AnimalManagementScreen() {
 
       {/* Add / Edit form, full screen over the list */}
       {showForm && (
-        <SafeAreaView
-          style={styles.formScreen}
-          edges={["top", "left", "right"]}
-        >
+        <SafeAreaView style={s.formScreen} edges={["top", "left", "right"]}>
           <Header
             title={editingId ? "Edit Animal" : "Add Animal"}
             onBack={requestCloseForm}
@@ -1211,12 +1203,12 @@ export default function AnimalManagementScreen() {
           />
 
           <KeyboardAvoidingView
-            style={styles.screen}
+            style={s.screen}
             behavior={Platform.OS === "ios" ? "padding" : "height"}
           >
             <ScrollView
               ref={formScroll}
-              contentContainerStyle={styles.formContent}
+              contentContainerStyle={s.formContent}
               keyboardShouldPersistTaps="handled"
             >
               <Section title="Basics">
@@ -1233,8 +1225,8 @@ export default function AnimalManagementScreen() {
                   error={errors.scientific_name}
                 />
 
-                <View style={styles.field}>
-                  <Text style={styles.label}>Animal Category *</Text>
+                <View style={s.field}>
+                  <Text style={s.label}>Animal Category *</Text>
                   <ChipPicker
                     options={categories.map((category) => ({
                       value: category.id,
@@ -1244,7 +1236,7 @@ export default function AnimalManagementScreen() {
                     onSelect={(id) => updateField("category_id", id)}
                   />
                   {errors.category_id && (
-                    <Text style={styles.errorText}>{errors.category_id}</Text>
+                    <Text style={s.errorText}>{errors.category_id}</Text>
                   )}
                 </View>
 
@@ -1274,8 +1266,8 @@ export default function AnimalManagementScreen() {
               </Section>
 
               <Section title="Details">
-                <View style={styles.field}>
-                  <Text style={styles.label}>Diet</Text>
+                <View style={s.field}>
+                  <Text style={s.label}>Diet</Text>
                   <ChipPicker
                     options={DIET_OPTIONS.map((diet) => ({
                       value: diet,
@@ -1288,8 +1280,8 @@ export default function AnimalManagementScreen() {
                   />
                 </View>
 
-                <View style={styles.twoColumns}>
-                  <View style={styles.flex}>
+                <View style={s.twoColumns}>
+                  <View style={s.flex}>
                     <Field
                       label="Average Height"
                       value={form.average_height ?? ""}
@@ -1297,7 +1289,7 @@ export default function AnimalManagementScreen() {
                       placeholder="e.g. 1.2 m"
                     />
                   </View>
-                  <View style={styles.flex}>
+                  <View style={s.flex}>
                     <Field
                       label="Average Weight"
                       value={form.average_weight ?? ""}
@@ -1319,42 +1311,37 @@ export default function AnimalManagementScreen() {
                 {currentImage ? (
                   <Image
                     source={{ uri: currentImage }}
-                    style={styles.imagePreview}
+                    style={s.imagePreview}
                     resizeMode="cover"
                   />
                 ) : null}
 
-                <TouchableOpacity
-                  style={styles.outlineButton}
-                  onPress={pickImage}
-                >
+                <TouchableOpacity style={s.outlineButton} onPress={pickImage}>
                   <Ionicons name="image-outline" size={18} color={C.teal} />
-                  <Text style={styles.outlineButtonText}>
+                  <Text style={s.outlineButtonText}>
                     {currentImage ? "Change Image" : "Select Animal Image"}
                   </Text>
                 </TouchableOpacity>
 
                 {form.cover_image_url && !removeImage && (
                   <TouchableOpacity
-                    style={styles.removeImageButton}
+                    style={s.removeImageButton}
                     onPress={() => {
                       setRemoveImage(true);
                       setSelectedImage(null);
                     }}
                   >
                     <Ionicons name="trash-outline" size={17} color={C.red} />
-                    <Text style={styles.removeImageText}>
-                      Remove Current Image
-                    </Text>
+                    <Text style={s.removeImageText}>Remove Current Image</Text>
                   </TouchableOpacity>
                 )}
               </Section>
 
               <Section title="Visibility">
-                <View style={styles.switchRow}>
-                  <View style={styles.flex}>
-                    <Text style={styles.label}>Publish Animal</Text>
-                    <Text style={styles.muted}>
+                <View style={s.switchRow}>
+                  <View style={s.flex}>
+                    <Text style={s.label}>Publish Animal</Text>
+                    <Text style={s.muted}>
                       Published animals are visible to visitors.
                     </Text>
                   </View>
@@ -1369,36 +1356,33 @@ export default function AnimalManagementScreen() {
 
             {/* Fixed save bar */}
             <View
-              style={[
-                styles.footer,
-                { paddingBottom: Math.max(insets.bottom, 14) },
-              ]}
+              style={[s.footer, { paddingBottom: Math.max(insets.bottom, 14) }]}
             >
               {Object.values(errors).some(Boolean) && (
-                <Text style={styles.footerError}>
+                <Text style={s.footerError}>
                   Fill in the required fields under Basics.
                 </Text>
               )}
 
-              <View style={styles.footerButtons}>
+              <View style={s.footerButtons}>
                 <TouchableOpacity
-                  style={[styles.footerButton, styles.cancelButton]}
+                  style={[s.footerButton, s.cancelButton]}
                   onPress={requestCloseForm}
                   disabled={saving}
                 >
-                  <Text style={styles.cancelText}>Cancel</Text>
+                  <Text style={s.cancelText}>Cancel</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   style={[
-                    styles.footerButton,
-                    styles.saveButton,
-                    saving && styles.disabledButton,
+                    s.footerButton,
+                    s.saveButton,
+                    saving && s.disabledButton,
                   ]}
                   onPress={handleSavePress}
                   disabled={saving}
                 >
-                  <Text style={styles.buttonText}>
+                  <Text style={s.buttonText}>
                     {saving ? "Saving..." : "Save Animal"}
                   </Text>
                 </TouchableOpacity>
@@ -1410,19 +1394,19 @@ export default function AnimalManagementScreen() {
 
       {/* Card actions. A plain overlay, so it never clashes with the QR modal */}
       {menuAnimal && (
-        <View style={styles.menuOverlay}>
+        <View style={s.menuOverlay}>
           <Pressable
-            style={styles.flex}
+            style={s.flex}
             onPress={() => setMenuAnimal(null)}
             accessibilityLabel="Close menu"
           />
           <View
             style={[
-              styles.menuSheet,
+              s.menuSheet,
               { paddingBottom: Math.max(insets.bottom, 16) },
             ]}
           >
-            <Text style={styles.menuTitle} numberOfLines={1}>
+            <Text style={s.menuTitle} numberOfLines={1}>
               {menuAnimal.common_name}
             </Text>
 
@@ -1465,14 +1449,10 @@ export default function AnimalManagementScreen() {
             />
 
             <TouchableOpacity
-              style={[
-                styles.footerButton,
-                styles.cancelButton,
-                styles.menuClose,
-              ]}
+              style={[s.footerButton, s.cancelButton, s.menuClose]}
               onPress={() => setMenuAnimal(null)}
             >
-              <Text style={styles.cancelText}>Close</Text>
+              <Text style={s.cancelText}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1484,13 +1464,13 @@ export default function AnimalManagementScreen() {
         animationType="fade"
         onRequestClose={() => setQrAnimal(null)}
       >
-        <View style={styles.qrModalOverlay}>
-          <View style={styles.qrModalCard}>
-            <Text style={styles.menuTitle}>Animal QR Code</Text>
+        <View style={s.qrModalOverlay}>
+          <View style={s.qrModalCard}>
+            <Text style={s.menuTitle}>Animal QR Code</Text>
 
-            <Text style={styles.animalName}>{qrAnimal?.common_name}</Text>
+            <Text style={s.animalName}>{qrAnimal?.common_name}</Text>
 
-            <Text style={styles.muted}>
+            <Text style={s.muted}>
               Scan to discover this animal in NatLens.
             </Text>
 
@@ -1501,8 +1481,8 @@ export default function AnimalManagementScreen() {
                 quality: 1,
               }}
             >
-              <View style={styles.qrDesign}>
-                <Text style={styles.qrBrand}>NATLENS</Text>
+              <View style={s.qrDesign}>
+                <Text style={s.qrBrand}>NATLENS</Text>
 
                 {qrAnimal && (
                   <QRCode
@@ -1523,36 +1503,34 @@ export default function AnimalManagementScreen() {
                   />
                 )}
 
-                <Text style={styles.qrAnimalName}>{qrAnimal?.common_name}</Text>
+                <Text style={s.qrAnimalName}>{qrAnimal?.common_name}</Text>
 
-                <Text style={styles.qrFooter}>
-                  Scan to discover this animal
-                </Text>
+                <Text style={s.qrFooter}>Scan to discover this animal</Text>
               </View>
             </ViewShot>
 
             <TouchableOpacity
-              style={[styles.qrSaveButton, savingQR && styles.disabledButton]}
+              style={[s.qrSaveButton, savingQR && s.disabledButton]}
               onPress={saveQRCode}
               disabled={savingQR}
             >
-              <Text style={styles.buttonText}>
+              <Text style={s.buttonText}>
                 {savingQR ? "Saving..." : "Save QR to Gallery"}
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.secondaryButton}
+              style={s.secondaryButton}
               onPress={copyAnimalLink}
             >
-              <Text style={styles.secondaryButtonText}>Copy Animal Link</Text>
+              <Text style={s.secondaryButtonText}>Copy Animal Link</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.cancelButton, styles.qrCloseButton]}
+              style={[s.cancelButton, s.qrCloseButton]}
               onPress={() => setQrAnimal(null)}
             >
-              <Text style={styles.cancelText}>Close</Text>
+              <Text style={s.cancelText}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1573,16 +1551,16 @@ function Header({
   children?: ReactNode;
 }) {
   return (
-    <View style={styles.header}>
+    <View style={s.header}>
       <TouchableOpacity
-        style={styles.iconButton}
+        style={s.iconButton}
         onPress={onBack}
         accessibilityRole="button"
         accessibilityLabel={icon === "close" ? "Close" : "Go back"}
       >
         <Ionicons name={icon} size={24} color={C.text} />
       </TouchableOpacity>
-      <Text style={styles.headerTitle} numberOfLines={1}>
+      <Text style={s.headerTitle} numberOfLines={1}>
         {title}
       </Text>
       {children}
@@ -1592,8 +1570,8 @@ function Header({
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
+    <View style={s.section}>
+      <Text style={s.sectionTitle}>{title}</Text>
       {children}
     </View>
   );
@@ -1601,8 +1579,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function StatusBadge({ published }: { published: boolean }) {
   return (
-    <View style={[styles.badge, published && styles.badgePublished]}>
-      <Text style={[styles.badgeText, published && styles.badgeTextPublished]}>
+    <View style={[s.badge, published && s.badgePublished]}>
+      <Text style={[s.badgeText, published && s.badgeTextPublished]}>
         {published ? "Published" : "Unpublished"}
       </Text>
     </View>
@@ -1619,19 +1597,19 @@ function ChipPicker({
   onSelect: (value: string) => void;
 }) {
   return (
-    <View style={styles.chipRow}>
+    <View style={s.chipRow}>
       {options.map((option) => {
         const active = selected === option.value;
 
         return (
           <TouchableOpacity
             key={option.value}
-            style={[styles.chip, active && styles.chipSelected]}
+            style={[s.chip, active && s.chipSelected]}
             onPress={() => onSelect(option.value)}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
           >
-            <Text style={[styles.chipText, active && styles.chipTextSelected]}>
+            <Text style={[s.chipText, active && s.chipTextSelected]}>
               {option.label}
             </Text>
           </TouchableOpacity>
@@ -1656,17 +1634,15 @@ function MenuItem({
 }) {
   return (
     <TouchableOpacity
-      style={styles.menuItem}
+      style={s.menuItem}
       onPress={onPress}
       accessibilityRole="button"
     >
       <Ionicons name={icon} size={22} color={destructive ? C.red : C.teal} />
-      <Text
-        style={[styles.menuItemText, destructive && styles.destructiveText]}
-      >
+      <Text style={[s.menuItemText, destructive && s.destructiveText]}>
         {label}
       </Text>
-      {hint && <Text style={styles.muted}>{hint}</Text>}
+      {hint && <Text style={s.muted}>{hint}</Text>}
     </TouchableOpacity>
   );
 }
@@ -1687,14 +1663,10 @@ function Field({
   error?: string;
 }) {
   return (
-    <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+    <View style={s.field}>
+      <Text style={s.label}>{label}</Text>
       <TextInput
-        style={[
-          styles.input,
-          multiline && styles.multiline,
-          error ? styles.inputError : null,
-        ]}
+        style={[s.input, multiline && s.multiline, error ? s.inputError : null]}
         value={value}
         onChangeText={onChange}
         multiline={multiline}
@@ -1704,7 +1676,7 @@ function Field({
         }
         placeholderTextColor={C.muted}
       />
-      {error && <Text style={styles.errorText}>{error}</Text>}
+      {error && <Text style={s.errorText}>{error}</Text>}
     </View>
   );
 }
@@ -1723,11 +1695,11 @@ function Dropdown({
   const [open, setOpen] = useState(false);
 
   return (
-    <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+    <View style={s.field}>
+      <Text style={s.label}>{label}</Text>
 
-      <TouchableOpacity style={styles.dropdown} onPress={() => setOpen(!open)}>
-        <Text style={value ? styles.dropdownText : styles.dropdownPlaceholder}>
+      <TouchableOpacity style={s.dropdown} onPress={() => setOpen(!open)}>
+        <Text style={value ? s.dropdownText : s.dropdownPlaceholder}>
           {value || `Select ${label.toLowerCase()}`}
         </Text>
         <Ionicons
@@ -1738,13 +1710,13 @@ function Dropdown({
       </TouchableOpacity>
 
       {open && (
-        <View style={styles.dropdownOptions}>
+        <View style={s.dropdownOptions}>
           {options.map((option) => (
             <TouchableOpacity
               key={option}
               style={[
-                styles.dropdownOption,
-                value === option && styles.dropdownOptionSelected,
+                s.dropdownOption,
+                value === option && s.dropdownOptionSelected,
               ]}
               onPress={() => {
                 onChange(option);
@@ -1753,8 +1725,8 @@ function Dropdown({
             >
               <Text
                 style={[
-                  styles.dropdownText,
-                  value === option && styles.dropdownOptionSelectedText,
+                  s.dropdownText,
+                  value === option && s.dropdownOptionSelectedText,
                 ]}
               >
                 {option}
@@ -1767,7 +1739,10 @@ function Dropdown({
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   safe: { flex: 1, backgroundColor: C.white },
   screen: { flex: 1, backgroundColor: C.bg },
   flex: { flex: 1 },
@@ -1781,7 +1756,9 @@ const styles = StyleSheet.create({
   },
   muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
 
-  // Header
+  // ==========================================
+  // HEADER & NAVIGATION
+  // ==========================================
   header: {
     height: 56,
     flexDirection: "row",
@@ -1816,7 +1793,9 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: C.white, fontWeight: "800" },
 
-  // Search and filter
+  // ==========================================
+  // SEARCH & FILTERS
+  // ==========================================
   toolbar: { padding: 16, paddingBottom: 8, gap: 10 },
   searchBox: {
     height: 46,
@@ -1846,7 +1825,6 @@ const styles = StyleSheet.create({
   segmentActive: { backgroundColor: C.white },
   segmentText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
   segmentTextActive: { color: C.teal, fontWeight: "800" },
-
   locationFilter: {
     alignSelf: "flex-start",
     height: 34,
@@ -1869,7 +1847,9 @@ const styles = StyleSheet.create({
   },
   noLocationText: { color: C.red, fontSize: 11, fontWeight: "700" },
 
-  // List
+  // ==========================================
+  // ANIMAL LIST
+  // ==========================================
   list: { padding: 16, paddingTop: 8 },
   animalCard: {
     flexDirection: "row",
@@ -1916,7 +1896,9 @@ const styles = StyleSheet.create({
   empty: { alignItems: "center", paddingTop: 60, gap: 6 },
   emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
 
-  // Form
+  // ==========================================
+  // ANIMAL FORM LAYOUT
+  // ==========================================
   formScreen: {
     position: "absolute",
     top: 0,
@@ -1942,6 +1924,10 @@ const styles = StyleSheet.create({
   },
   field: { marginBottom: 14 },
   twoColumns: { flexDirection: "row", gap: 10 },
+
+  // ==========================================
+  // FORM FIELDS & VALIDATION
+  // ==========================================
   label: {
     fontSize: 13,
     fontWeight: "700",
@@ -1960,6 +1946,11 @@ const styles = StyleSheet.create({
   inputError: { borderColor: C.red, backgroundColor: C.redPale },
   errorText: { color: C.red, fontSize: 12, marginTop: 5 },
   multiline: { height: 110 },
+  disabledButton: { opacity: 0.5 },
+
+  // ==========================================
+  // TAGS & CATEGORY SELECTION
+  // ==========================================
   tagSection: { marginBottom: 18 },
   chipRow: {
     flexDirection: "row",
@@ -1992,7 +1983,10 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     borderRadius: 10,
   },
-  disabledButton: { opacity: 0.5 },
+
+  // ==========================================
+  // DROPDOWN
+  // ==========================================
   dropdown: {
     borderWidth: 1,
     borderColor: C.border,
@@ -2018,6 +2012,10 @@ const styles = StyleSheet.create({
   },
   dropdownOptionSelected: { backgroundColor: C.pale },
   dropdownOptionSelectedText: { color: C.teal, fontWeight: "800" },
+
+  // ==========================================
+  // IMAGE UPLOAD & PREVIEW
+  // ==========================================
   imagePreview: {
     width: "100%",
     aspectRatio: 4 / 3,
@@ -2045,7 +2043,15 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   removeImageText: { color: C.red, fontWeight: "800" },
+
+  // ==========================================
+  // SWITCHES
+  // ==========================================
   switchRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+
+  // ==========================================
+  // FORM FOOTER & ACTIONS
+  // ==========================================
   footer: {
     paddingHorizontal: 16,
     paddingTop: 12,
@@ -2072,7 +2078,9 @@ const styles = StyleSheet.create({
   cancelText: { color: C.teal, fontWeight: "800" },
   saveButton: { flex: 1, backgroundColor: C.teal },
 
-  // Action menu
+  // ==========================================
+  // ACTION MENU
+  // ==========================================
   menuOverlay: {
     position: "absolute",
     top: 0,
@@ -2105,7 +2113,9 @@ const styles = StyleSheet.create({
   destructiveText: { color: C.red },
   menuClose: { marginTop: 14 },
 
-  // QR modal
+  // ==========================================
+  // QR CODE MODAL
+  // ==========================================
   qrModalOverlay: {
     flex: 1,
     backgroundColor: C.overlay,

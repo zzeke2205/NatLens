@@ -21,6 +21,7 @@ const C = {
   teal: "#34857B",
   pale: "#E7EEEB",
   orange: "#FF8547",
+  red: "#C0392B",
   white: "#FFFFFF",
   bg: "#F7F6F2",
   text: "#1C2B23",
@@ -625,8 +626,8 @@ export default function HomeScreen() {
             <Stat
               label="Missions"
               value={statsLoading ? "..." : `${completedCount}`}
-              icon="star"
-              color={C.gold}
+              icon="compass"
+              color={C.blue}
             />
           </Pressable>
         </View>
@@ -738,8 +739,8 @@ export default function HomeScreen() {
 
         <Section
           title="Active Missions"
-          icon="star"
-          iconColor={C.gold}
+          icon="compass"
+          iconColor={C.blue}
           action="View tasks"
           onAction={() => router.push("/missions")}
         />

@@ -39,13 +39,13 @@ export default function IndexScreen() {
   }, []);
 
   return (
-    <View style={styles.container}>
+    <View style={s.container}>
       <ActivityIndicator size="large" color="#34857B" />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#F5F8F7",

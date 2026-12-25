@@ -46,7 +46,7 @@ const C = {
 const LOK_KAWI_COORDINATES: [number, number] = [116.06925, 5.84942];
 const ZOO_ZOOM = 15.5;
 
-const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const MAP_STYLE = "https://tiles.openfreemap.org/s/liberty";
 
 type MapSpecies = {
   id: string;
@@ -457,9 +457,9 @@ export default function MapScreen() {
     : [];
 
   return (
-    <View style={styles.container}>
+    <View style={s.container}>
       <MapLibreMap
-        style={styles.map}
+        style={s.map}
         mapStyle={MAP_STYLE}
         onDidFailLoadingMap={() => {
           console.error("Map failed to load");
@@ -524,9 +524,9 @@ export default function MapScreen() {
             >
               <View
                 style={[
-                  styles.marker,
-                  !isAnimal && styles.facilityMarker,
-                  isSelected && styles.selectedMarker,
+                  s.marker,
+                  !isAnimal && s.facilityMarker,
+                  isSelected && s.selectedMarker,
                 ]}
               >
                 <MaterialCommunityIcons
@@ -536,8 +536,8 @@ export default function MapScreen() {
                 />
 
                 {isAnimal && getPublishedSpecies(location).length > 1 && (
-                  <View style={styles.countBadge}>
-                    <Text style={styles.countText}>
+                  <View style={s.countBadge}>
+                    <Text style={s.countText}>
                       {getPublishedSpecies(location).length}
                     </Text>
                   </View>
@@ -550,21 +550,21 @@ export default function MapScreen() {
 
       {/* Everything floating above the map */}
       <SafeAreaView
-        style={styles.overlay}
+        style={s.overlay}
         edges={["top", "left", "right"]}
         pointerEvents="box-none"
       >
-        <View style={styles.topArea} pointerEvents="box-none">
-          <View style={styles.header}>
+        <View style={s.topArea} pointerEvents="box-none">
+          <View style={s.header}>
             <Image
               source={require("../../assets/branding/lokkawi-logo.jpeg")}
-              style={styles.logo}
+              style={s.logo}
               resizeMode="contain"
             />
-            <View style={styles.searchBar}>
+            <View style={s.searchBar}>
               <Ionicons name="search" size={18} color={C.muted} />
               <TextInput
-                style={styles.searchInput}
+                style={s.searchInput}
                 placeholder="Find an animal..."
                 placeholderTextColor={C.muted}
                 value={searchQuery}
@@ -586,20 +586,20 @@ export default function MapScreen() {
           </View>
 
           {!!searchQuery.trim() && (
-            <View style={styles.results}>
+            <View style={s.results}>
               {searchResults.length === 0 ? (
-                <Text style={styles.noResult}>
+                <Text style={s.noResult}>
                   {loading ? "Loading..." : "No animal found on the map."}
                 </Text>
               ) : (
                 searchResults.map((location) => (
                   <Pressable
                     key={location.id}
-                    style={styles.resultRow}
+                    style={s.resultRow}
                     onPress={() => handleSearchSelect(location)}
                   >
                     <Ionicons name="paw" size={16} color={C.teal} />
-                    <Text style={styles.resultText} numberOfLines={1}>
+                    <Text style={s.resultText} numberOfLines={1}>
                       {getPublishedSpecies(location).length > 1
                         ? `${
                             getPublishedSpecies(location).find((s) =>
@@ -617,24 +617,24 @@ export default function MapScreen() {
           )}
 
           {loading ? (
-            <View style={styles.statusCard}>
+            <View style={s.statusCard}>
               <ActivityIndicator size="small" color={C.teal} />
-              <Text style={styles.statusText}>Loading zoo locations...</Text>
+              <Text style={s.statusText}>Loading zoo locations...</Text>
             </View>
           ) : errorMessage ? (
-            <View style={styles.statusCard}>
-              <Text style={styles.errorText}>{errorMessage}</Text>
+            <View style={s.statusCard}>
+              <Text style={s.errorText}>{errorMessage}</Text>
             </View>
           ) : locationStatus ? (
-            <View style={styles.statusCard}>
-              <Text style={styles.statusText}>{locationStatus}</Text>
+            <View style={s.statusCard}>
+              <Text style={s.statusText}>{locationStatus}</Text>
             </View>
           ) : null}
         </View>
 
-        <View style={styles.bottomArea} pointerEvents="box-none">
+        <View style={s.bottomArea} pointerEvents="box-none">
           <Pressable
-            style={styles.roundButton}
+            style={s.roundButton}
             onPress={recenterZoo}
             accessibilityRole="button"
             accessibilityLabel="Recenter on Lok Kawi Wildlife Park"
@@ -643,7 +643,7 @@ export default function MapScreen() {
           </Pressable>
 
           <Pressable
-            style={styles.roundButton}
+            style={s.roundButton}
             onPress={recenterMap}
             accessibilityRole="button"
             accessibilityLabel="Go to my location"
@@ -652,42 +652,42 @@ export default function MapScreen() {
           </Pressable>
 
           {isNavigating && navigationDestination && (
-            <View style={styles.navBar}>
+            <View style={s.navBar}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.navTitle} numberOfLines={1}>
+                <Text style={s.navTitle} numberOfLines={1}>
                   Navigating to {getAnimalName(navigationDestination)}
                 </Text>
-                <Text style={styles.navMessage}>{routeMessage}</Text>
+                <Text style={s.navMessage}>{routeMessage}</Text>
               </View>
 
               <Pressable
-                style={styles.exitButton}
+                style={s.exitButton}
                 onPress={stopNavigation}
                 accessibilityRole="button"
                 accessibilityLabel="Exit navigation"
               >
                 <Ionicons name="close" size={16} color={C.white} />
-                <Text style={styles.exitText}>Exit</Text>
+                <Text style={s.exitText}>Exit</Text>
               </Pressable>
             </View>
           )}
 
           {selectedLocation && (
-            <View style={styles.infoCard}>
-              <View style={styles.infoHeader}>
+            <View style={s.infoCard}>
+              <View style={s.infoHeader}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.infoLabel}>
+                  <Text style={s.infoLabel}>
                     {selectedLocation.location_type === "animal_exhibit"
                       ? "ANIMAL EXHIBIT"
                       : "ZOO FACILITY"}
                   </Text>
-                  <Text style={styles.infoTitle}>
+                  <Text style={s.infoTitle}>
                     {getAnimalName(selectedLocation)}
                   </Text>
                 </View>
 
                 <Pressable
-                  style={styles.closeButton}
+                  style={s.closeButton}
                   onPress={() => setSelectedLocation(null)}
                   hitSlop={8}
                   accessibilityRole="button"
@@ -697,24 +697,24 @@ export default function MapScreen() {
                 </Pressable>
               </View>
 
-              <Text style={styles.infoDescription} numberOfLines={3}>
+              <Text style={s.infoDescription} numberOfLines={3}>
                 {selectedLocation.description || selectedLocation.name}
               </Text>
 
               {selectedSpecies.length > 0 && (
-                <ScrollView style={styles.speciesList} nestedScrollEnabled>
+                <ScrollView style={s.speciesList} nestedScrollEnabled>
                   {selectedSpecies.map((species) => {
                     const discovered = discoveredIds.includes(species.id);
 
                     return (
-                      <View key={species.id} style={styles.speciesRow}>
-                        <View style={styles.speciesImageBox}>
+                      <View key={species.id} style={s.speciesRow}>
+                        <View style={s.speciesImageBox}>
                           {species.cover_image_url ? (
                             <Image
                               source={{ uri: species.cover_image_url }}
                               style={[
-                                styles.speciesImage,
-                                !discovered && styles.lockedImage,
+                                s.speciesImage,
+                                !discovered && s.lockedImage,
                               ]}
                               resizeMode="cover"
                             />
@@ -723,14 +723,14 @@ export default function MapScreen() {
                           )}
                         </View>
 
-                        <Text style={styles.speciesName} numberOfLines={2}>
+                        <Text style={s.speciesName} numberOfLines={2}>
                           {species.common_name}
                         </Text>
 
                         <Pressable
                           style={[
-                            styles.infoButton,
-                            !discovered && styles.disabledButton,
+                            s.infoButton,
+                            !discovered && s.disabledButton,
                           ]}
                           disabled={!discovered}
                           onPress={() =>
@@ -751,8 +751,8 @@ export default function MapScreen() {
                           )}
                           <Text
                             style={[
-                              styles.infoButtonText,
-                              !discovered && styles.disabledText,
+                              s.infoButtonText,
+                              !discovered && s.disabledText,
                             ]}
                           >
                             {discovered ? "View info" : "Scan to unlock"}
@@ -765,16 +765,16 @@ export default function MapScreen() {
               )}
 
               <Pressable
-                style={styles.directionsButton}
+                style={s.directionsButton}
                 onPress={handleGetDirections}
               >
                 <Ionicons name="walk" size={17} color={C.white} />
-                <Text style={styles.directionsButtonText}>
+                <Text style={s.directionsButtonText}>
                   Get Walking Directions
                 </Text>
               </Pressable>
 
-              <Text style={styles.approximate}>Location is approximate.</Text>
+              <Text style={s.approximate}>Location is approximate.</Text>
             </View>
           )}
         </View>
@@ -783,7 +783,10 @@ export default function MapScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   container: {
     flex: 1,
     backgroundColor: C.pale,
@@ -795,6 +798,10 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     justifyContent: "space-between",
   },
+
+  // ==========================================
+  // TOP AREA & HEADER
+  // ==========================================
   topArea: {
     paddingHorizontal: 14,
     paddingTop: 8,
@@ -813,6 +820,10 @@ const styles = StyleSheet.create({
     width: 90,
     height: 50,
   },
+
+  // ==========================================
+  // SEARCH BAR & RESULTS
+  // ==========================================
   searchBar: {
     flex: 1,
     flexDirection: "row",
@@ -852,6 +863,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     paddingVertical: 14,
   },
+
+  // ==========================================
+  // STATUS & ERROR MESSAGES
+  // ==========================================
   statusCard: {
     alignSelf: "center",
     flexDirection: "row",
@@ -872,6 +887,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#C0392B",
   },
+
+  // ==========================================
+  // BOTTOM AREA & MAP CONTROLS
+  // ==========================================
   bottomArea: {
     paddingHorizontal: 14,
     paddingBottom: 12,
@@ -887,6 +906,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     elevation: 6,
   },
+
+  // ==========================================
+  // MAP MARKERS
+  // ==========================================
   marker: {
     width: 40,
     height: 40,
@@ -904,6 +927,10 @@ const styles = StyleSheet.create({
   selectedMarker: {
     backgroundColor: C.orange,
   },
+
+  // ==========================================
+  // INFORMATION CARD
+  // ==========================================
   infoCard: {
     backgroundColor: C.white,
     borderRadius: 20,
@@ -941,6 +968,10 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginTop: 4,
   },
+
+  // ==========================================
+  // SPECIES LIST & IMAGES
+  // ==========================================
   speciesList: {
     maxHeight: 150,
     flexGrow: 0,
@@ -974,6 +1005,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
   },
+
+  // ==========================================
+  // INFORMATION & ACTION BUTTONS
+  // ==========================================
   infoButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -1009,6 +1044,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
   },
+
+  // ==========================================
+  // ROUTE INFORMATION & DISCLAIMERS
+  // ==========================================
   routeMessage: {
     color: C.muted,
     fontSize: 12,
@@ -1021,6 +1060,10 @@ const styles = StyleSheet.create({
     marginTop: 8,
     textAlign: "center",
   },
+
+  // ==========================================
+  // COUNT BADGE
+  // ==========================================
   countBadge: {
     position: "absolute",
     top: -3,
@@ -1033,6 +1076,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   countText: { color: C.white, fontSize: 10, fontWeight: "800" },
+
+  // ==========================================
+  // NAVIGATION BAR & ACTIVE ROUTE
+  // ==========================================
   navBar: {
     flexDirection: "row",
     alignItems: "center",

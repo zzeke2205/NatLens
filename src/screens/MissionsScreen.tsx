@@ -2,10 +2,11 @@ import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -88,98 +89,24 @@ export default function MissionsScreen() {
 
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadMissions = useCallback(async () => {
-    setMissionError(null);
-
-    try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError) throw userError;
-
-      if (!user) {
-        setMissionError("Please log in to view your missions.");
-        setMissions([]);
-        setProgress([]);
-        return;
-      }
-
-      const { data: missionData, error: missionError } = await supabase
-        .from("missions")
-        .select(
-          "id, title, description, mission_type, target_value, points_reward, token_reward, start_at, end_at",
-        )
-        .eq("is_active", true);
-
-      if (missionError) throw missionError;
-
-      const now = new Date();
-
-      const availableMissions = (missionData ?? []).filter((mission) => {
-        const hasStarted =
-          !mission.start_at || new Date(mission.start_at) <= now;
-        const hasNotEnded = !mission.end_at || new Date(mission.end_at) >= now;
-
-        return hasStarted && hasNotEnded;
-      }) as Mission[];
-
-      // Synchronise mission progress with existing discoveries.
-      for (const mission of availableMissions) {
-        const { error: completionError } = await supabase.rpc(
-          "complete_mission",
-          { p_mission_id: mission.id },
-        );
-
-        if (completionError) {
-          console.warn(
-            `Could not refresh mission ${mission.id}:`,
-            completionError.message,
-          );
-        }
-      }
-
-      let userProgress: UserMission[] = [];
-
-      if (availableMissions.length > 0) {
-        const missionIds = availableMissions.map((mission) => mission.id);
-
-        const { data: progressData, error: progressError } = await supabase
-          .from("user_missions")
-          .select("mission_id, progress, is_completed")
-          .eq("user_id", user.id)
-          .in("mission_id", missionIds);
-
-        if (progressError) throw progressError;
-
-        userProgress = (progressData ?? []) as UserMission[];
-      }
-
-      setMissions(availableMissions);
-      setProgress(userProgress);
-    } catch (err) {
-      console.error("Failed to load missions:", err);
-      setMissionError(
-        err instanceof Error
-          ? err.message
-          : "Something went wrong while loading missions.",
-      );
-    } finally {
-      setMissionLoading(false);
-    }
-  }, []);
+  const hasMissions = useRef(false);
+  const hasRewards = useRef(false);
+  const missionRequest = useRef(0); // only the newest load may update the screen
+  const rewardRequest = useRef(0);
+  const syncing = useRef(false);
 
   const loadRewards = useCallback(async () => {
-    setRewardError(null);
+    const request = ++rewardRequest.current;
 
     try {
+      // Reads the saved session, without another network request
       const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
 
-      if (userError) throw userError;
+      if (sessionError) throw sessionError;
+      const user = session?.user;
 
       if (!user) {
         setRewardError("Please log in to view rewards.");
@@ -195,6 +122,7 @@ export default function MissionsScreen() {
         redemptionResult,
         refundResult,
         ownedCosmeticsResult,
+        cosmeticImageResult,
       ] = await Promise.all([
         supabase
           .from("profiles")
@@ -227,6 +155,9 @@ export default function MissionsScreen() {
           .from("user_cosmetics")
           .select("cosmetic_id")
           .eq("user_id", user.id),
+
+        // Pictures for avatar and frame rewards without their own image
+        supabase.from("cosmetics").select("id, image_url"),
       ]);
 
       if (profileResult.error) throw profileResult.error;
@@ -234,6 +165,8 @@ export default function MissionsScreen() {
       if (redemptionResult.error) throw redemptionResult.error;
       if (refundResult.error) throw refundResult.error;
       if (ownedCosmeticsResult.error) throw ownedCosmeticsResult.error;
+
+      if (request !== rewardRequest.current) return;
 
       setTokenBalance(profileResult.data?.token_balance ?? 0);
 
@@ -275,7 +208,20 @@ export default function MissionsScreen() {
         return true;
       });
 
-      setRewards(availableRewards);
+      // A missing picture is not worth failing the whole screen over
+      const cosmeticImages = new Map(
+        (cosmeticImageResult.data ?? []).map(
+          (item) => [item.id, item.image_url] as const,
+        ),
+      );
+
+      setRewards(
+        availableRewards.map((reward) => ({
+          ...reward,
+          image_url:
+            reward.image_url || cosmeticImages.get(reward.cosmetic_id) || null,
+        })),
+      );
       setRedemptions((redemptionResult.data ?? []) as Redemption[]);
       const refunds = refundResult.data ?? [];
 
@@ -286,8 +232,14 @@ export default function MissionsScreen() {
             .map((item) => [item.redemption_id!, item.amount]),
         ),
       );
+      setRewardError(null);
+      hasRewards.current = true;
     } catch (err) {
       console.error("Failed to load rewards:", err);
+
+      // A failed background refresh keeps what is already shown
+      if (hasRewards.current || request !== rewardRequest.current) return;
+
       setRewardError(
         err instanceof Error
           ? err.message
@@ -298,12 +250,141 @@ export default function MissionsScreen() {
     }
   }, []);
 
+  // Check unfinished missions against the visitor's discoveries
+  const syncMissions = useCallback(
+    async (userId: string, pending: string[], missionIds: string[]) => {
+      if (syncing.current || pending.length === 0) return;
+      syncing.current = true;
+
+      try {
+        // One at a time, so token awards can't collide with each other
+        for (const missionId of pending) {
+          const { error } = await supabase.rpc("complete_mission", {
+            p_mission_id: missionId,
+          });
+
+          if (error) {
+            console.warn(
+              `Could not refresh mission ${missionId}:`,
+              error.message,
+            );
+          }
+        }
+
+        const { data, error } = await supabase
+          .from("user_missions")
+          .select("mission_id, progress, is_completed")
+          .eq("user_id", userId)
+          .in("mission_id", missionIds);
+
+        if (error) throw error;
+
+        const updated = (data ?? []) as UserMission[];
+        setProgress(updated);
+
+        // A newly completed mission changes the token balance
+        const newlyCompleted = updated.some(
+          (item) => item.is_completed && pending.includes(item.mission_id),
+        );
+        if (newlyCompleted) await loadRewards();
+      } catch (err) {
+        console.warn("Could not sync mission progress:", err);
+      } finally {
+        syncing.current = false;
+      }
+    },
+    [loadRewards],
+  );
+
+  const loadMissions = useCallback(async () => {
+    const request = ++missionRequest.current;
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) throw sessionError;
+      const user = session?.user;
+
+      if (!user) {
+        setMissionError("Please log in to view your missions.");
+        setMissions([]);
+        setProgress([]);
+        return;
+      }
+
+      const [missionResult, progressResult] = await Promise.all([
+        supabase
+          .from("missions")
+          .select(
+            "id, title, description, mission_type, target_value, points_reward, token_reward, start_at, end_at",
+          )
+          .eq("is_active", true),
+
+        supabase
+          .from("user_missions")
+          .select("mission_id, progress, is_completed")
+          .eq("user_id", user.id),
+      ]);
+
+      if (missionResult.error) throw missionResult.error;
+      if (progressResult.error) throw progressResult.error;
+      if (request !== missionRequest.current) return;
+
+      const now = new Date();
+
+      const availableMissions = (missionResult.data ?? []).filter((mission) => {
+        const hasStarted =
+          !mission.start_at || new Date(mission.start_at) <= now;
+        const hasNotEnded = !mission.end_at || new Date(mission.end_at) >= now;
+
+        return hasStarted && hasNotEnded;
+      }) as Mission[];
+
+      const missionIds = availableMissions.map((mission) => mission.id);
+      const userProgress = (
+        (progressResult.data ?? []) as UserMission[]
+      ).filter((item) => missionIds.includes(item.mission_id));
+
+      setMissions(availableMissions);
+      setProgress(userProgress);
+      setMissionError(null);
+      setMissionLoading(false); // show the list before syncing
+      hasMissions.current = true;
+
+      const completedIds = new Set(
+        userProgress
+          .filter((item) => item.is_completed)
+          .map((item) => item.mission_id),
+      );
+
+      await syncMissions(
+        user.id,
+        missionIds.filter((id) => !completedIds.has(id)),
+        missionIds,
+      );
+    } catch (err) {
+      console.error("Failed to load missions:", err);
+
+      if (hasMissions.current || request !== missionRequest.current) return;
+
+      setMissionError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while loading missions.",
+      );
+    } finally {
+      setMissionLoading(false);
+    }
+  }, [syncMissions]);
+
   useFocusEffect(
     useCallback(() => {
       setShowAllRedemptions(false);
-      setMissionLoading(true);
-      setRewardLoading(true);
 
+      // Spinners only show on the first visit; later visits refresh quietly
       loadMissions();
       loadRewards();
     }, [loadMissions, loadRewards]),
@@ -534,7 +615,16 @@ export default function MissionsScreen() {
               <View key={reward.id} style={s.card}>
                 <View style={s.cardTop}>
                   <View style={s.rewardIcon}>
-                    <Ionicons name="gift" size={32} color={C.orange} />
+                    {reward.image_url ? (
+                      <Image
+                        source={{ uri: reward.image_url }}
+                        style={s.rewardImage}
+                        resizeMode="contain"
+                        accessibilityLabel={reward.name}
+                      />
+                    ) : (
+                      <Ionicons name="gift" size={32} color={C.orange} />
+                    )}
                   </View>
 
                   <View style={s.cardHeading}>
@@ -665,7 +755,7 @@ export default function MissionsScreen() {
             </Text>
           </View>
           <View style={s.headerIcon}>
-            <Ionicons name="checkbox" size={27} color={C.teal} />
+            <Ionicons name="compass" size={27} color={C.teal} />
           </View>
         </View>
 
@@ -790,6 +880,8 @@ const s = StyleSheet.create({
     paddingVertical: 12,
     alignItems: "center",
     borderRadius: 9,
+    borderWidth: 0,
+    borderColor: C.border,
   },
   activeTab: {
     backgroundColor: C.teal,
@@ -1001,12 +1093,17 @@ const s = StyleSheet.create({
   // REWARD DETAILS & REDEMPTION
   // ========================================
   rewardIcon: {
-    width: 44,
-    height: 44,
+    width: 64,
+    height: 64,
+    overflow: "hidden",
     borderRadius: 13,
     backgroundColor: "#FFF1E9",
     alignItems: "center",
     justifyContent: "center",
+  },
+  rewardImage: {
+    width: "100%",
+    height: "100%",
   },
   rewardDetails: {
     flexDirection: "row",

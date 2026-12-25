@@ -26,8 +26,10 @@ import {
   type ViewStyle,
 } from "react-native";
 import Animated, {
+  Easing,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withTiming,
 } from "react-native-reanimated";
 import {
@@ -42,6 +44,7 @@ const C = {
   orange: "#FF6A48",
   yellow: "#F5B82E",
   red: "#C0392B",
+  blue: "#1E88E5",
   white: "#FFFFFF",
   bg: "#F7F6F2",
   text: "#1C2B23",
@@ -100,6 +103,7 @@ type Cosmetic = {
   unlock_species_id: string | null;
   unlock_category_id: string | null;
   unlock_value: number | null;
+  unlock_description?: string | null; // optional custom text
 };
 
 type CosmeticProgress = {
@@ -165,11 +169,118 @@ function PressableScale({
   );
 }
 
+// ==========================================
+// ODOMETER NUMBER ANIMATION
+// ==========================================
+
+const DIGIT_HEIGHT = 24;
+// 0-9 twice, so every digit does a full turn before stopping
+const DIGIT_STRIP = Array.from({ length: 20 }, (_, index) => index % 10);
+
+function OdometerDigit({ digit, delay }: { digit: number; delay: number }) {
+  const offset = useSharedValue(0);
+
+  // Roll on every visit to the tab, and reset when leaving it
+  useFocusEffect(
+    useCallback(() => {
+      offset.set(0);
+      offset.set(
+        withDelay(
+          delay,
+          withTiming(-(10 + digit) * DIGIT_HEIGHT, {
+            duration: 1100,
+            easing: Easing.out(Easing.cubic),
+          }),
+        ),
+      );
+
+      return () => offset.set(0);
+    }, [digit, delay, offset]),
+  );
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: offset.get() }],
+  }));
+
+  return (
+    <View style={s.digitWindow}>
+      <Animated.View style={animatedStyle}>
+        {DIGIT_STRIP.map((number, index) => (
+          <Text key={index} style={s.statNumber} allowFontScaling={false}>
+            {number}
+          </Text>
+        ))}
+      </Animated.View>
+    </View>
+  );
+}
+
+function Odometer({ value, delay = 0 }: { value: number; delay?: number }) {
+  const digits = String(Math.max(0, Math.trunc(value))).split("");
+
+  return (
+    <View style={s.odometer} accessible accessibilityLabel={String(value)}>
+      {digits.map((digit, index) => (
+        <OdometerDigit
+          // Keyed from the right, so ones stay ones if the length changes
+          key={digits.length - index}
+          digit={Number(digit)}
+          delay={delay + index * 80}
+        />
+      ))}
+    </View>
+  );
+}
+
+// How to unlock an avatar or frame, in plain words
+function getRequirementText(
+  cosmetic: Cosmetic,
+  details: {
+    speciesName?: string;
+    categoryName?: string;
+    reward?: { name: string; token_cost: number | null; is_active: boolean };
+  },
+) {
+  // Custom text from the database wins
+  if (cosmetic.unlock_description) return cosmetic.unlock_description;
+
+  const { speciesName, categoryName, reward } = details;
+  const value = cosmetic.unlock_value ?? 0;
+
+  switch (cosmetic.unlock_method) {
+    case "species":
+      return speciesName
+        ? `Discover the ${speciesName}.`
+        : "Discover a specific animal (currently unavailable).";
+    case "category":
+      return categoryName
+        ? `Discover all animals in the ${categoryName} category.`
+        : "Discover all animals in a specific category.";
+    case "species_count":
+      return value > 0
+        ? `Discover ${value} different ${value === 1 ? "animal" : "animals"}.`
+        : "Discover more animals.";
+    case "mission_count":
+      return value > 0
+        ? `Complete ${value} different ${value === 1 ? "mission" : "missions"}.`
+        : "Complete more missions.";
+    case "redemption":
+      return reward?.is_active
+        ? `Redeem "${reward.name}" for ${reward.token_cost ?? 0} tokens.`
+        : "Redeem with tokens (currently unavailable).";
+    default:
+      return "Awarded by park staff.";
+  }
+}
+
 export default function ProfileScreen() {
   const [cosmetics, setCosmetics] = useState<Cosmetic[]>([]);
   const [ownedCosmeticIds, setOwnedCosmeticIds] = useState<string[]>([]);
   const [cosmeticProgress, setCosmeticProgress] = useState<
     Record<string, CosmeticProgress>
+  >({});
+  const [cosmeticRequirements, setCosmeticRequirements] = useState<
+    Record<string, string>
   >({});
 
   const [equippedAvatarId, setEquippedAvatarId] = useState<string | null>(null);
@@ -206,6 +317,8 @@ export default function ProfileScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const collectionY = useRef(0);
+  const hasLoaded = useRef(false);
+  const editVersion = useRef(0); // bumped when the user equips or showcases
 
   const { width: screenWidth } = useWindowDimensions();
   const tileWidth = Math.floor((screenWidth - 36 - 20) / 3);
@@ -215,144 +328,116 @@ export default function ProfileScreen() {
       let isMounted = true;
 
       const loadProfile = async () => {
+        const versionAtStart = editVersion.current;
+
         try {
-          setLoading(true);
-          setError(null);
+          // Only show the spinner when there is nothing on screen yet
+          if (!hasLoaded.current) {
+            setLoading(true);
+            setError(null);
+          }
 
+          // Reads the saved session, without another network request
           const {
-            data: { user },
-            error: userError,
-          } = await supabase.auth.getUser();
+            data: { session },
+            error: sessionError,
+          } = await supabase.auth.getSession();
 
-          if (userError) throw userError;
+          if (sessionError) throw sessionError;
+          const user = session?.user;
           if (!user) throw new Error("You are not logged in.");
 
-          const { data: profileData, error: profileError } = await supabase
-            .from("profiles")
-            .select(
-              "id, username, display_name, avatar_url, total_points, token_balance",
-            )
-            .eq("id", user.id)
-            .single();
-
-          if (profileError) throw profileError;
-
-          const { data: collectionData, error: animalError } = await supabase
-            .from("user_species_collection")
-            .select("species_id")
-            .eq("user_id", user.id);
-
-          if (animalError) throw animalError;
-
-          const animals = collectionData?.length ?? 0;
-
-          const { count: missions, error: missionError } = await supabase
-            .from("user_missions")
-            .select("*", { count: "exact", head: true })
-            .eq("user_id", user.id)
-            .eq("is_completed", true);
-
-          if (missionError) throw missionError;
-
-          // Load completed mission IDs for badge progress.
-          const { data: completedMissionData, error: completedMissionError } =
-            await supabase
+          // Run every query at the same time
+          const results = await Promise.all([
+            supabase
+              .from("profiles")
+              .select(
+                "id, username, display_name, avatar_url, total_points, token_balance",
+              )
+              .eq("id", user.id)
+              .single(),
+            supabase
+              .from("user_species_collection")
+              .select("species_id")
+              .eq("user_id", user.id),
+            supabase
               .from("user_missions")
-              .select("mission_id")
+              .select("mission_id", { count: "exact" })
               .eq("user_id", user.id)
-              .eq("is_completed", true);
-
-          if (completedMissionError) throw completedMissionError;
-
-          const { data: cosmeticData, error: cosmeticError } = await supabase
-            .from("cosmetics")
-            .select(
-              "id, name, description, image_url, cosmetic_type, is_active, unlock_method, unlock_species_id, unlock_category_id, unlock_value",
-            )
-            .order("name");
-
-          if (cosmeticError) throw cosmeticError;
-
-          // Load the published animal and category data used by unlock progress.
-          const { data: speciesData, error: speciesError } = await supabase
-            .from("species")
-            .select("id, common_name, category_id")
-            .eq("is_published", true);
-
-          if (speciesError) throw speciesError;
-
-          const { data: categoryData, error: categoryError } = await supabase
-            .from("species_categories")
-            .select("id, name");
-
-          if (categoryError) throw categoryError;
-
-          const { data: rewardData, error: rewardError } = await supabase
-            .from("rewards")
-            .select("cosmetic_id, name, token_cost, is_active")
-            .not("cosmetic_id", "is", null);
-
-          if (rewardError) throw rewardError;
-
-          const { data: ownershipData, error: ownershipError } = await supabase
-            .from("user_cosmetics")
-            .select("cosmetic_id")
-            .eq("user_id", user.id);
-
-          if (ownershipError) throw ownershipError;
-
-          const { data: equipmentData, error: equipmentError } = await supabase
-            .from("user_equipped_cosmetics")
-            .select("equipped_avatar_id, equipped_frame_id")
-            .eq("user_id", user.id)
-            .maybeSingle();
-
-          if (equipmentError) throw equipmentError;
-
-          const { data: badgeData, error: badgeError } = await supabase
-            .from("badges")
-            .select(
-              `
-                id,
-                name,
-                description,
-                image_url,
-                requirement_description,
-                criterion_type,
-                criterion_value
-              `,
-            )
-            .order("name");
-
-          if (badgeError) throw badgeError;
-
-          const { data: badgeOwnershipData, error: badgeOwnershipError } =
-            await supabase
+              .eq("is_completed", true),
+            // All columns, so unlock_description is included if it exists
+            supabase.from("cosmetics").select("*").order("name"),
+            // Published animals and categories used by unlock progress
+            supabase
+              .from("species")
+              .select("id, common_name, category_id")
+              .eq("is_published", true),
+            supabase.from("species_categories").select("id, name"),
+            supabase
+              .from("rewards")
+              .select("cosmetic_id, name, token_cost, is_active")
+              .not("cosmetic_id", "is", null),
+            supabase
+              .from("user_cosmetics")
+              .select("cosmetic_id")
+              .eq("user_id", user.id),
+            supabase
+              .from("user_equipped_cosmetics")
+              .select("equipped_avatar_id, equipped_frame_id")
+              .eq("user_id", user.id)
+              .maybeSingle(),
+            supabase
+              .from("badges")
+              .select(
+                "id, name, description, image_url, requirement_description, criterion_type, criterion_value",
+              )
+              .order("name"),
+            supabase
               .from("user_badges")
               .select("badge_id")
-              .eq("user_id", user.id);
+              .eq("user_id", user.id),
+            supabase
+              .from("user_showcased_badges")
+              .select("badge_id, display_order")
+              .eq("user_id", user.id)
+              .order("display_order"),
+          ]);
 
-          if (badgeOwnershipError) throw badgeOwnershipError;
+          const failed = results.find((result) => result.error);
+          if (failed?.error) throw failed.error;
 
-          const { data: showcasedData, error: showcasedError } = await supabase
-            .from("user_showcased_badges")
-            .select("badge_id, display_order")
-            .eq("user_id", user.id)
-            .order("display_order");
+          const [
+            { data: profileData },
+            { data: collectionData },
+            { data: completedMissionData, count: missionCount },
+            { data: cosmeticData },
+            { data: speciesData },
+            { data: categoryData },
+            { data: rewardData },
+            { data: ownershipData },
+            { data: equipmentData },
+            { data: badgeData },
+            { data: badgeOwnershipData },
+            { data: showcasedData },
+          ] = results;
 
-          if (showcasedError) throw showcasedError;
+          // Exact total, even if the returned rows hit the response limit
+          const missions = missionCount ?? 0;
 
           if (isMounted) {
             const loadedCosmetics = (cosmeticData ?? []) as Cosmetic[];
             const ownedIds = (ownershipData ?? []).map(
               (item) => item.cosmetic_id,
             );
-            const collectedSpeciesIds = new Set(
-              (collectionData ?? []).map((item) => item.species_id),
-            );
             const publishedSpecies = speciesData ?? [];
             const speciesById = new Map(
               publishedSpecies.map((species) => [species.id, species] as const),
+            );
+            // Unpublished animals don't count towards stats or progress
+            const collectedSpeciesIds = new Set(
+              (collectionData ?? [])
+                .map((item) => item.species_id)
+                .filter((id) => speciesById.has(id)),
             );
             const categoryNames = new Map(
               (categoryData ?? []).map(
@@ -385,11 +470,13 @@ export default function ProfileScreen() {
               );
 
               if (isOwned) {
+                const total = Math.max(badge.criterion_value ?? 1, 1);
+
                 progressByBadge[badge.id] = {
-                  current: 1,
-                  total: 1,
+                  current: total,
+                  total,
                   ratio: 1,
-                  label: "Unlocked",
+                  label: `${total}/${total}`,
                 };
                 return;
               }
@@ -458,18 +545,10 @@ export default function ProfileScreen() {
             const progressByCosmetic: Record<string, CosmeticProgress> = {};
 
             loadedCosmetics.forEach((cosmetic) => {
-              if (ownedIds.includes(cosmetic.id)) {
-                progressByCosmetic[cosmetic.id] = {
-                  label: "Unlocked",
-                  current: 1,
-                  total: 1,
-                  showBar: false,
-                  ratio: 1,
-                };
-                return;
-              }
+              // Unlocked items keep the same label, with the bar full
+              const isOwned = ownedIds.includes(cosmetic.id);
 
-              if (!cosmetic.is_active) {
+              if (!isOwned && !cosmetic.is_active) {
                 progressByCosmetic[cosmetic.id] = {
                   label: "Currently unavailable",
                   current: 0,
@@ -487,9 +566,9 @@ export default function ProfileScreen() {
                 const requiredSpecies = speciesById.get(
                   cosmetic.unlock_species_id,
                 );
-                const isCollected = collectedSpeciesIds.has(
-                  cosmetic.unlock_species_id,
-                );
+                const isCollected =
+                  isOwned ||
+                  collectedSpeciesIds.has(cosmetic.unlock_species_id);
                 progressByCosmetic[cosmetic.id] = {
                   label: requiredSpecies
                     ? `${requiredSpecies.common_name} · ${isCollected ? 1 : 0}/1`
@@ -508,7 +587,9 @@ export default function ProfileScreen() {
               ) {
                 const categoryId = cosmetic.unlock_category_id;
                 const total = categoryTotals.get(categoryId) ?? 0;
-                const current = categoryCollected.get(categoryId) ?? 0;
+                const current = isOwned
+                  ? total
+                  : (categoryCollected.get(categoryId) ?? 0);
                 const categoryName =
                   categoryNames.get(categoryId) ?? "Animal category";
 
@@ -527,7 +608,9 @@ export default function ProfileScreen() {
 
               if (cosmetic.unlock_method === "species_count") {
                 const total = cosmetic.unlock_value ?? 0;
-                const current = Math.min(uniqueSpeciesCount, total);
+                const current = isOwned
+                  ? total
+                  : Math.min(uniqueSpeciesCount, total);
 
                 progressByCosmetic[cosmetic.id] = {
                   label:
@@ -544,7 +627,9 @@ export default function ProfileScreen() {
 
               if (cosmetic.unlock_method === "mission_count") {
                 const total = cosmetic.unlock_value ?? 0;
-                const current = Math.min(uniqueMissionCount, total);
+                const current = isOwned
+                  ? total
+                  : Math.min(uniqueMissionCount, total);
 
                 progressByCosmetic[cosmetic.id] = {
                   label:
@@ -562,7 +647,7 @@ export default function ProfileScreen() {
               if (cosmetic.unlock_method === "redemption") {
                 const reward = rewardByCosmeticId.get(cosmetic.id);
 
-                if (!reward || !reward.is_active) {
+                if (!reward || (!isOwned && !reward.is_active)) {
                   progressByCosmetic[cosmetic.id] = {
                     label: "Redemption currently unavailable",
                     current: 0,
@@ -574,7 +659,10 @@ export default function ProfileScreen() {
                 }
 
                 const cost = Math.max(0, reward.token_cost ?? 0);
-                const current = Math.min(profileData.token_balance ?? 0, cost);
+                // Tokens are already spent once owned, so don't use the balance
+                const current = isOwned
+                  ? cost
+                  : Math.min(profileData!.token_balance ?? 0, cost);
                 progressByCosmetic[cosmetic.id] = {
                   label:
                     cost > 0
@@ -597,28 +685,63 @@ export default function ProfileScreen() {
               };
             });
 
+            // Every unlocked item shows a full bar, even without a number
+            ownedIds.forEach((id) => {
+              const progress = progressByCosmetic[id];
+              if (!progress) return;
+
+              progress.showBar = true;
+              progress.ratio = 1;
+              if (progress.total === 0) progress.label = "Unlocked";
+            });
+
+            const requirementByCosmetic: Record<string, string> = {};
+
+            loadedCosmetics.forEach((cosmetic) => {
+              requirementByCosmetic[cosmetic.id] = getRequirementText(
+                cosmetic,
+                {
+                  speciesName: speciesById.get(cosmetic.unlock_species_id)
+                    ?.common_name,
+                  categoryName: categoryNames.get(cosmetic.unlock_category_id),
+                  reward: rewardByCosmeticId.get(cosmetic.id),
+                },
+              );
+            });
+
+            setCosmeticRequirements(requirementByCosmetic);
             setProfile(profileData);
             setCosmetics(loadedCosmetics);
             setOwnedCosmeticIds(ownedIds);
             setCosmeticProgress(progressByCosmetic);
 
-            setEquippedAvatarId(equipmentData?.equipped_avatar_id ?? null);
-            setEquippedFrameId(equipmentData?.equipped_frame_id ?? null);
+            // Don't overwrite a change made while this refresh was running
+            const unchanged = editVersion.current === versionAtStart;
+
+            if (unchanged) {
+              setEquippedAvatarId(equipmentData?.equipped_avatar_id ?? null);
+              setEquippedFrameId(equipmentData?.equipped_frame_id ?? null);
+            }
 
             setBadges((badgeData ?? []) as Badge[]);
             setBadgeProgress(progressByBadge);
             setOwnedBadgeIds(
               (badgeOwnershipData ?? []).map((item) => item.badge_id),
             );
-            setShowcasedBadges((showcasedData ?? []) as ShowcasedBadge[]);
+            if (unchanged) {
+              setShowcasedBadges((showcasedData ?? []) as ShowcasedBadge[]);
+            }
 
-            setCollectedCount(animals ?? 0);
-            setCompletedCount(missions ?? 0);
+            setCollectedCount(collectedSpeciesIds.size);
+            setCompletedCount(missions);
+            setError(null);
+            hasLoaded.current = true;
           }
         } catch (err: any) {
           console.error("Profile loading error:", err);
 
-          if (isMounted) {
+          // A failed background refresh keeps what is already shown
+          if (isMounted && !hasLoaded.current) {
             setError(err.message ?? "Unable to load profile.");
           }
         } finally {
@@ -714,6 +837,7 @@ export default function ProfileScreen() {
 
       if (equipError) throw equipError;
 
+      editVersion.current += 1;
       setEquippedAvatarId(item.id);
       Alert.alert("Avatar Equipped", `${item.name} is now your avatar.`);
     } catch (err: any) {
@@ -747,6 +871,7 @@ export default function ProfileScreen() {
 
       if (equipError) throw equipError;
 
+      editVersion.current += 1;
       setEquippedFrameId(item.id);
       Alert.alert("Frame Equipped", `${item.name} is now your frame.`);
     } catch (err: any) {
@@ -775,6 +900,7 @@ export default function ProfileScreen() {
 
       if (equipError) throw equipError;
 
+      editVersion.current += 1;
       setEquippedFrameId(null);
       Alert.alert("Frame Removed", "Your avatar frame has been removed.");
     } catch (err: any) {
@@ -807,6 +933,7 @@ export default function ProfileScreen() {
 
       if (deleteError) throw deleteError;
 
+      editVersion.current += 1;
       setShowcasedBadges([]);
 
       if (isShowcased) {
@@ -824,6 +951,7 @@ export default function ProfileScreen() {
 
       if (insertError) throw insertError;
 
+      editVersion.current += 1;
       setShowcasedBadges([{ badge_id: badge.id, display_order: 1 }]);
       Alert.alert("Badge Showcased", `${badge.name} is now on your profile.`);
     } catch (err: any) {
@@ -874,10 +1002,10 @@ export default function ProfileScreen() {
           isOwned,
           isActive,
           status: !isOwned ? "Locked" : isActive ? "Showcased" : "Owned",
-          progressLabel: hasBar
-            ? `${progress.label} completed`
+          progressLabel: progress?.total
+            ? `${progress.current}/${progress.total}`
             : (progress?.label ?? ""),
-          showBar: hasBar,
+          showBar: (progress?.total ?? 0) > 0,
           ratio: progress?.ratio ?? 0,
           actionLabel: !isOwned
             ? "Locked"
@@ -907,7 +1035,7 @@ export default function ProfileScreen() {
           id: item.id,
           name: item.name,
           description: item.description || "A NatLens collectible.",
-          requirementDescription: null,
+          requirementDescription: cosmeticRequirements[item.id] ?? "",
           imageUrl: item.image_url,
           emoji: "🎁",
           isOwned,
@@ -1058,12 +1186,12 @@ export default function ProfileScreen() {
               ["star", C.yellow, profile.total_points, "Points"],
               ["disc", C.orange, profile.token_balance, "Tokens"],
               ["paw", C.teal, collectedCount, "Animals"],
-              ["flag", C.teal, completedCount, "Missions"],
+              ["compass", C.blue, completedCount, "Missions"],
             ] as const
           ).map(([icon, color, value, label], index) => (
             <View key={label} style={[s.statItem, index > 0 && s.statDivider]}>
               <Ionicons name={icon} size={26} color={color} />
-              <Text style={s.statNumber}>{value}</Text>
+              <Odometer value={value} delay={index * 100} />
               <Text style={s.statLabel}>{label}</Text>
             </View>
           ))}
@@ -1606,11 +1734,22 @@ const s = StyleSheet.create({
     borderLeftWidth: 1,
     borderLeftColor: C.border,
   },
+  odometer: {
+    flexDirection: "row",
+    marginTop: 5,
+  },
+  digitWindow: {
+    height: DIGIT_HEIGHT,
+    overflow: "hidden",
+  },
   statNumber: {
     color: C.text,
     fontSize: 19,
     fontWeight: "900",
-    marginTop: 5,
+    height: DIGIT_HEIGHT,
+    lineHeight: DIGIT_HEIGHT,
+    textAlign: "center",
+    fontVariant: ["tabular-nums"],
   },
   statLabel: {
     color: C.muted,

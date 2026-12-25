@@ -107,24 +107,35 @@ export default function AnimalInfoScreen() {
       setError("");
       setAnimalTags([]);
 
-      const { data, error: queryError } = await supabase
-        .from("species")
-        .select(
-          `
-            id,
-            common_name,
-            scientific_name,
-            description,
-            diet,
-            average_height,
-            average_weight,
-            conservation_status,
-            cover_image_url
-          `,
-        )
-        .eq("id", id)
-        .eq("is_published", true)
-        .maybeSingle();
+      // Fetch the animal and its tags at the same time
+      const [
+        { data, error: queryError },
+        { data: tagData, error: tagQueryError },
+      ] = await Promise.all([
+        supabase
+          .from("species")
+          .select(
+            `
+              id,
+              common_name,
+              scientific_name,
+              description,
+              diet,
+              average_height,
+              average_weight,
+              conservation_status,
+              cover_image_url
+            `,
+          )
+          .eq("id", id)
+          .eq("is_published", true)
+          .maybeSingle(),
+
+        supabase
+          .from("species_habitat_tags")
+          .select("habitat_tags(name, tag_type)")
+          .eq("species_id", id),
+      ]);
 
       if (!active) return;
 
@@ -145,13 +156,6 @@ export default function AnimalInfoScreen() {
 
       setAnimal(data as Animal);
       setActiveTab(0);
-
-      const { data: tagData, error: tagQueryError } = await supabase
-        .from("species_habitat_tags")
-        .select("habitat_tags(name, tag_type)")
-        .eq("species_id", id);
-
-      if (!active) return;
 
       if (tagQueryError) {
         console.error("Error loading animal tags:", tagQueryError.message);
@@ -573,6 +577,7 @@ const s = StyleSheet.create({
     width: "100%",
     overflow: "hidden",
     backgroundColor: "#EAEAEA",
+    borderTopWidth: 2,
     borderBottomWidth: 2,
     borderColor: C.text,
   },

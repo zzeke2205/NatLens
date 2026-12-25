@@ -54,7 +54,7 @@ function LeafFan({
   style: StyleProp<ViewStyle>;
 }) {
   return (
-    <View style={[styles.leafFan, style]}>
+    <View style={[s.leafFan, style]}>
       <Svg width={220} height={220} viewBox="-110 -110 220 220">
         {angles.map((angle) => (
           <G key={angle} rotation={angle}>
@@ -126,7 +126,7 @@ function InputBox({
 
   return (
     <Animated.View style={{ transform: [{ translateX: invalid ? shake : 0 }] }}>
-      <Animated.View style={[styles.inputWrapper, { borderColor }]}>
+      <Animated.View style={[s.inputWrapper, { borderColor }]}>
         {children}
 
         {status === "checking" && (
@@ -137,7 +137,7 @@ function InputBox({
             name={invalid ? "alert-circle" : "check-circle"}
             size={19}
             color={invalid ? COLORS.errorRed : COLORS.primaryTeal}
-            style={styles.statusIcon}
+            style={s.statusIcon}
           />
         )}
 
@@ -147,7 +147,7 @@ function InputBox({
       {!!message && (
         <FadeIn key={message}>
           <Text
-            style={[styles.message, invalid && styles.errorMessage]}
+            style={[s.message, invalid && s.errorMessage]}
             accessibilityLiveRegion="polite"
           >
             {message}
@@ -163,13 +163,13 @@ function Requirement({ met, label }: { met: boolean; label: string }) {
 
   return (
     <FadeIn key={String(met)}>
-      <View style={styles.requirement}>
+      <View style={s.requirement}>
         <Feather
           name={met ? "check-circle" : "circle"}
           size={15}
           color={color}
         />
-        <Text style={[styles.requirementText, { color }]}>{label}</Text>
+        <Text style={[s.requirementText, { color }]}>{label}</Text>
       </View>
     </FadeIn>
   );
@@ -504,52 +504,41 @@ export default function LoginScreen() {
 
   return (
     <SafeAreaView
-      style={styles.safeArea}
+      style={s.safeArea}
       edges={isSignUp ? ["top", "bottom"] : ["bottom"]}
     >
       <StatusBar style={isSignUp ? "dark" : "light"} />
 
       <KeyboardAvoidingView
-        style={styles.container}
+        style={s.container}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={s.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={styles.content}>
+          <View style={s.content}>
             {/* Background Decorations */}
-            <View style={styles.decorContainer} pointerEvents="none">
-              <View
-                style={[styles.decorTop, { top: isSignUp ? 0 : width * 0.625 }]}
-              >
-                <LeafFan angles={[5, 40, 75]} style={styles.leavesTopLeft} />
-                <LeafFan
-                  angles={[105, 140, 175]}
-                  style={styles.leavesTopRight}
-                />
+            <View style={s.decorContainer} pointerEvents="none">
+              <View style={[s.decorTop, { top: isSignUp ? 0 : width * 0.625 }]}>
+                <LeafFan angles={[5, 40, 75]} style={s.leavesTopLeft} />
+                <LeafFan angles={[105, 140, 175]} style={s.leavesTopRight} />
               </View>
-              <View style={styles.decorBottom} />
-              <LeafFan
-                angles={[-15, -55, -95]}
-                style={styles.leavesBottomLeft}
-              />
-              <LeafFan
-                angles={[-90, -125, -160]}
-                style={styles.leavesBottomRight}
-              />
+              <View style={s.decorBottom} />
+              <LeafFan angles={[-15, -55, -95]} style={s.leavesBottomLeft} />
+              <LeafFan angles={[-90, -125, -160]} style={s.leavesBottomRight} />
             </View>
             {/* Login: Wildlife Header */}
             {!isSignUp && (
-              <View style={[styles.jaguarHeader, { height: width * 0.625 }]}>
+              <View style={[s.jaguarHeader, { height: width * 0.625 }]}>
                 <Image
                   source={require("../../assets/branding/auth-jaguar-header.png")}
-                  style={styles.jaguarImage}
+                  style={s.jaguarImage}
                   resizeMode="cover"
                 />
                 <Svg
-                  style={styles.wave}
+                  style={s.wave}
                   width={width}
                   height={46}
                   viewBox="0 0 448 46"
@@ -564,18 +553,18 @@ export default function LoginScreen() {
             )}
 
             {/* Brand and Welcome */}
-            <View style={styles.headerContainer}>
+            <View style={s.headerContainer}>
               <Image
                 source={require("../../assets/branding/natlens-alternative.png")}
-                style={styles.brandLogo}
+                style={s.brandLogo}
                 resizeMode="contain"
               />
 
-              <Text style={styles.welcomeTitle}>
+              <Text style={s.welcomeTitle}>
                 {isSignUp ? "Join NatLens!" : "Welcome back!"}
               </Text>
 
-              <Text style={styles.welcomeSubtitle}>
+              <Text style={s.welcomeSubtitle}>
                 {isSignUp
                   ? "Start your zoo adventure today."
                   : "Sign in to continue your zoo adventure."}
@@ -583,10 +572,10 @@ export default function LoginScreen() {
             </View>
 
             {/* Input Form */}
-            <View style={styles.formContainer}>
+            <View style={s.formContainer}>
               {isSignUp && (
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>Username</Text>
+                <View style={s.inputGroup}>
+                  <Text style={s.inputLabel}>Username</Text>
 
                   <InputBox
                     focused={focused === "username"}
@@ -598,11 +587,11 @@ export default function LoginScreen() {
                       name="user"
                       size={22}
                       color={COLORS.placeholder}
-                      style={styles.inputIcon}
+                      style={s.inputIcon}
                     />
 
                     <TextInput
-                      style={styles.input}
+                      style={s.input}
                       placeholder="explorer123"
                       placeholderTextColor="#A0C1C0"
                       value={username}
@@ -619,8 +608,8 @@ export default function LoginScreen() {
                 </View>
               )}
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Email</Text>
+              <View style={s.inputGroup}>
+                <Text style={s.inputLabel}>Email</Text>
 
                 <InputBox
                   focused={focused === "email"}
@@ -632,11 +621,11 @@ export default function LoginScreen() {
                     name="mail"
                     size={22}
                     color={COLORS.placeholder}
-                    style={styles.inputIcon}
+                    style={s.inputIcon}
                   />
 
                   <TextInput
-                    style={styles.input}
+                    style={s.input}
                     placeholder="user@email.com"
                     placeholderTextColor="#A0C1C0"
                     value={email}
@@ -653,8 +642,8 @@ export default function LoginScreen() {
                 </InputBox>
               </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Password</Text>
+              <View style={s.inputGroup}>
+                <Text style={s.inputLabel}>Password</Text>
 
                 <InputBox
                   focused={focused === "password"}
@@ -670,7 +659,7 @@ export default function LoginScreen() {
                   trailing={
                     <Pressable
                       onPress={() => setShowPassword((previous) => !previous)}
-                      style={styles.eyeIconContainer}
+                      style={s.eyeIconContainer}
                       accessibilityRole="button"
                       accessibilityLabel={
                         showPassword ? "Hide password" : "Show password"
@@ -688,11 +677,11 @@ export default function LoginScreen() {
                     name="lock-outline"
                     size={23}
                     color={COLORS.lock}
-                    style={styles.inputIcon}
+                    style={s.inputIcon}
                   />
 
                   <TextInput
-                    style={styles.input}
+                    style={s.input}
                     placeholder="••••••••"
                     placeholderTextColor="#A0C1C0"
                     value={password}
@@ -716,7 +705,7 @@ export default function LoginScreen() {
                 </InputBox>
 
                 {isSignUp && (
-                  <View style={styles.checklist}>
+                  <View style={s.checklist}>
                     <Requirement
                       met={hasLength}
                       label="At least 8 characters"
@@ -731,8 +720,8 @@ export default function LoginScreen() {
               </View>
 
               {isSignUp && (
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>Re-type Password</Text>
+                <View style={s.inputGroup}>
+                  <Text style={s.inputLabel}>Re-type Password</Text>
 
                   <InputBox
                     focused={focused === "confirm"}
@@ -750,7 +739,7 @@ export default function LoginScreen() {
                         onPress={() =>
                           setShowConfirmPassword((previous) => !previous)
                         }
-                        style={styles.eyeIconContainer}
+                        style={s.eyeIconContainer}
                         accessibilityRole="button"
                         accessibilityLabel={
                           showConfirmPassword
@@ -770,11 +759,11 @@ export default function LoginScreen() {
                       name="lock-outline"
                       size={23}
                       color={COLORS.lock}
-                      style={styles.inputIcon}
+                      style={s.inputIcon}
                     />
 
                     <TextInput
-                      style={styles.input}
+                      style={s.input}
                       placeholder="••••••••"
                       placeholderTextColor="#A0C1C0"
                       value={confirmPassword}
@@ -796,12 +785,12 @@ export default function LoginScreen() {
               {/* Forgot Password Link */}
               {!isSignUp && (
                 <Pressable
-                  style={styles.forgotPasswordContainer}
+                  style={s.forgotPasswordContainer}
                   onPress={handleForgotPassword}
                   disabled={sendingResetEmail || loading}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.forgotPasswordText}>
+                  <Text style={s.forgotPasswordText}>
                     {sendingResetEmail
                       ? "Sending reset link..."
                       : "Forgot password?"}
@@ -810,9 +799,9 @@ export default function LoginScreen() {
               )}
 
               {isSignUp && (
-                <View style={styles.declarationsContainer}>
+                <View style={s.declarationsContainer}>
                   <Pressable
-                    style={styles.declarationRow}
+                    style={s.declarationRow}
                     onPress={() => setAcceptedTerms((value) => !value)}
                     disabled={loading}
                     accessibilityRole="checkbox"
@@ -827,10 +816,10 @@ export default function LoginScreen() {
                           : COLORS.textSecondary
                       }
                     />
-                    <Text style={styles.declarationText}>
+                    <Text style={s.declarationText}>
                       I agree to the{" "}
                       <Text
-                        style={styles.declarationLink}
+                        style={s.declarationLink}
                         onPress={() => router.push("/legal/terms" as Href)}
                       >
                         Terms & Conditions
@@ -840,7 +829,7 @@ export default function LoginScreen() {
                   </Pressable>
 
                   <Pressable
-                    style={styles.declarationRow}
+                    style={s.declarationRow}
                     onPress={() => setAcknowledgedPrivacy((value) => !value)}
                     disabled={loading}
                     accessibilityRole="checkbox"
@@ -855,10 +844,10 @@ export default function LoginScreen() {
                           : COLORS.textSecondary
                       }
                     />
-                    <Text style={styles.declarationText}>
+                    <Text style={s.declarationText}>
                       I acknowledge that I have read the{" "}
                       <Text
-                        style={styles.declarationLink}
+                        style={s.declarationLink}
                         onPress={() => router.push("/legal/terms" as Href)}
                       >
                         Privacy Notice
@@ -868,7 +857,7 @@ export default function LoginScreen() {
                   </Pressable>
 
                   <Pressable
-                    style={styles.declarationRow}
+                    style={s.declarationRow}
                     onPress={() => setConfirmedAdult((value) => !value)}
                     disabled={loading}
                     accessibilityRole="checkbox"
@@ -883,12 +872,12 @@ export default function LoginScreen() {
                           : COLORS.textSecondary
                       }
                     />
-                    <Text style={styles.declarationText}>
+                    <Text style={s.declarationText}>
                       I confirm that I am at least 18 years old.
                     </Text>
                   </Pressable>
 
-                  <Text style={styles.declarationNote}>
+                  <Text style={s.declarationNote}>
                     Registration is currently limited to adults aged 18 and
                     above.
                   </Text>
@@ -898,11 +887,10 @@ export default function LoginScreen() {
               {/* Submit Button */}
               <Pressable
                 style={({ pressed }) => [
-                  styles.mainButton,
-                  isSignUp && styles.signUpButton,
-                  (loading || (isSignUp && !canRegister)) &&
-                    styles.disabledButton,
-                  pressed && styles.pressedButton,
+                  s.mainButton,
+                  isSignUp && s.signUpButton,
+                  (loading || (isSignUp && !canRegister)) && s.disabledButton,
+                  pressed && s.pressedButton,
                 ]}
                 onPress={handleAuth}
                 disabled={loading || (isSignUp && !canRegister)}
@@ -911,17 +899,17 @@ export default function LoginScreen() {
                 {loading ? (
                   <ActivityIndicator color={COLORS.white} />
                 ) : (
-                  <View style={styles.buttonContent}>
+                  <View style={s.buttonContent}>
                     {!isSignUp && (
                       <Feather
                         name="arrow-right"
                         size={22}
                         color={COLORS.white}
-                        style={styles.buttonArrow}
+                        style={s.buttonArrow}
                       />
                     )}
 
-                    <Text style={styles.buttonText}>
+                    <Text style={s.buttonText}>
                       {isSignUp ? "REGISTER" : "LOGIN"}
                     </Text>
                   </View>
@@ -929,8 +917,8 @@ export default function LoginScreen() {
               </Pressable>
 
               {/* Switch Between Login and Registration */}
-              <View style={styles.switchContainer}>
-                <Text style={styles.switchBaseText}>
+              <View style={s.switchContainer}>
+                <Text style={s.switchBaseText}>
                   {isSignUp ? "Already exploring? " : "New explorer? "}
                 </Text>
 
@@ -952,7 +940,7 @@ export default function LoginScreen() {
                   disabled={loading}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.switchActionText}>
+                  <Text style={s.switchActionText}>
                     {isSignUp ? "Login" : "Register"}
                   </Text>
                 </Pressable>
@@ -965,8 +953,15 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
   },
@@ -975,6 +970,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingBottom: 28,
   },
+  scrollContent: {
+    flexGrow: 1,
+  },
+  formContainer: {
+    width: "100%",
+  },
+
+  // ==========================================
+  // HEADER & WELCOME
+  // ==========================================
   headerContainer: {
     alignItems: "center",
     marginTop: 8,
@@ -993,132 +998,24 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     textAlign: "center",
   },
-  formContainer: {
-    width: "100%",
-  },
-  inputGroup: {
-    marginBottom: 20,
-  },
-  inputLabel: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: COLORS.textDark,
-    marginBottom: 10,
-  },
-  inputWrapper: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 16,
-    height: 54,
-    paddingHorizontal: 16,
-    backgroundColor: COLORS.white,
-  },
-  inputIcon: {
-    marginRight: 14,
-  },
-  input: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: "500",
-    color: COLORS.textDark,
-    height: "100%",
-  },
-  statusIcon: {
-    marginHorizontal: 6,
-  },
-  message: {
-    marginTop: 6,
-    fontSize: 13,
-    color: COLORS.textSecondary,
-  },
-  errorMessage: {
-    color: COLORS.errorRed,
-  },
-  checklist: {
-    marginTop: 10,
-    gap: 6,
-  },
-  requirement: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  requirementText: {
-    fontSize: 13,
-    fontWeight: "500",
-  },
-  eyeIconContainer: {
-    padding: 4,
-  },
-  forgotPasswordContainer: {
-    alignSelf: "flex-end",
-    marginBottom: 24,
-    marginTop: -4,
-  },
-  forgotPasswordText: {
-    color: COLORS.accentRed,
-    fontWeight: "700",
-    fontSize: 15,
-  },
-  mainButton: {
-    backgroundColor: COLORS.primaryTeal,
-    borderRadius: 16,
-    height: 54,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 22,
-  },
-  signUpButton: {
-    marginTop: 12,
-  },
-  buttonContent: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  buttonArrow: {
-    marginRight: 10,
-  },
-  buttonText: {
-    color: COLORS.white,
-    fontSize: 17,
-    fontWeight: "800",
-    letterSpacing: 0.5,
-  },
-  disabledButton: {
-    opacity: 0.5,
-  },
-  pressedButton: {
-    transform: [{ scale: 0.98 }],
-  },
-  switchContainer: {
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  switchBaseText: {
-    color: COLORS.textSecondary,
-    fontWeight: "500",
-    fontSize: 16,
-  },
-  switchActionText: {
-    color: COLORS.accentRed,
-    fontWeight: "800",
-    fontSize: 16,
-  },
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    flexGrow: 1,
-  },
+
+  // ==========================================
+  // BRANDING & LOGOS
+  // ==========================================
   logo: {
     width: 220,
     height: 100,
     marginBottom: 20,
   },
+  brandLogo: {
+    width: 190,
+    height: 50,
+    marginBottom: 14,
+  },
+
+  // ==========================================
+  // DECORATIVE ELEMENTS
+  // ==========================================
   decorContainer: {
     position: "absolute",
     top: 0,
@@ -1178,11 +1075,145 @@ const styles = StyleSheet.create({
     left: 0,
     bottom: -1,
   },
-  brandLogo: {
-    width: 190,
-    height: 50,
-    marginBottom: 14,
+
+  // ==========================================
+  // FORM FIELDS & INPUTS
+  // ==========================================
+  inputGroup: {
+    marginBottom: 20,
   },
+  inputLabel: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: COLORS.textDark,
+    marginBottom: 10,
+  },
+  inputWrapper: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 16,
+    height: 54,
+    paddingHorizontal: 16,
+    backgroundColor: COLORS.white,
+  },
+  inputIcon: {
+    marginRight: 14,
+  },
+  input: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: "500",
+    color: COLORS.textDark,
+    height: "100%",
+  },
+
+  // ==========================================
+  // PASSWORD & INPUT STATUS
+  // ==========================================
+  statusIcon: {
+    marginHorizontal: 6,
+  },
+  eyeIconContainer: {
+    padding: 4,
+  },
+  checklist: {
+    marginTop: 10,
+    gap: 6,
+  },
+  requirement: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  requirementText: {
+    fontSize: 13,
+    fontWeight: "500",
+  },
+
+  // ==========================================
+  // MESSAGES & VALIDATION
+  // ==========================================
+  message: {
+    marginTop: 6,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+  },
+  errorMessage: {
+    color: COLORS.errorRed,
+  },
+
+  // ==========================================
+  // PASSWORD RECOVERY
+  // ==========================================
+  forgotPasswordContainer: {
+    alignSelf: "flex-end",
+    marginBottom: 24,
+    marginTop: -4,
+  },
+  forgotPasswordText: {
+    color: COLORS.accentRed,
+    fontWeight: "700",
+    fontSize: 15,
+  },
+
+  // ==========================================
+  // BUTTONS
+  // ==========================================
+  mainButton: {
+    backgroundColor: COLORS.primaryTeal,
+    borderRadius: 16,
+    height: 54,
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 22,
+  },
+  signUpButton: {
+    marginTop: 12,
+  },
+  buttonContent: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  buttonArrow: {
+    marginRight: 10,
+  },
+  buttonText: {
+    color: COLORS.white,
+    fontSize: 17,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  disabledButton: {
+    opacity: 0.5,
+  },
+  pressedButton: {
+    transform: [{ scale: 0.98 }],
+  },
+
+  // ==========================================
+  // ACCOUNT SWITCH
+  // ==========================================
+  switchContainer: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  switchBaseText: {
+    color: COLORS.textSecondary,
+    fontWeight: "500",
+    fontSize: 16,
+  },
+  switchActionText: {
+    color: COLORS.accentRed,
+    fontWeight: "800",
+    fontSize: 16,
+  },
+
+  // ==========================================
+  // LEGAL DECLARATIONS
+  // ==========================================
   declarationsContainer: {
     gap: 14,
     marginTop: 2,

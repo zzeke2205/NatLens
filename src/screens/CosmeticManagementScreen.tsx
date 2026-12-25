@@ -4,34 +4,34 @@ import * as ImagePicker from "expo-image-picker";
 import { router, Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import {
-    useEffect,
-    useRef,
-    useState,
-    type ComponentRef,
-    type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
 } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    BackHandler,
-    FlatList,
-    Image,
-    Keyboard,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    RefreshControl,
-    ScrollView,
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  BackHandler,
+  FlatList,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import {
-    SafeAreaView,
-    useSafeAreaInsets,
+  SafeAreaView,
+  useSafeAreaInsets,
 } from "react-native-safe-area-context";
 
 const C = {
@@ -588,21 +588,21 @@ export default function CosmeticManagementScreen() {
 
   if (loading || !isStaff) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView style={s.safe}>
         <Stack.Screen options={{ headerShown: false }} />
         <StatusBar style="dark" />
         <Header title="Cosmetic Management" onBack={goBack} />
-        <View style={styles.center}>
+        <View style={s.center}>
           {loading ? (
             <>
               <ActivityIndicator size="large" color={C.teal} />
-              <Text style={styles.muted}>Checking staff access...</Text>
+              <Text style={s.muted}>Checking staff access...</Text>
             </>
           ) : (
             <>
               <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
-              <Text style={styles.emptyTitle}>Access Denied</Text>
-              <Text style={styles.muted}>
+              <Text style={s.emptyTitle}>Access Denied</Text>
+              <Text style={s.muted}>
                 You do not have permission to access cosmetic management.
               </Text>
             </>
@@ -613,30 +613,30 @@ export default function CosmeticManagementScreen() {
   }
 
   return (
-    <View style={styles.flex}>
-      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+    <View style={s.flex}>
+      <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
         <Stack.Screen
           options={{ headerShown: false, gestureEnabled: !showForm }}
         />
         <StatusBar style="dark" />
-        <View style={styles.screen}>
+        <View style={s.screen}>
           <Header title="Cosmetic Management" onBack={goBack}>
             <TouchableOpacity
-              style={styles.addButton}
+              style={s.addButton}
               onPress={() => openForm(emptyForm, null)}
               accessibilityRole="button"
               accessibilityLabel="Add new cosmetic"
             >
               <Ionicons name="add" size={18} color={C.white} />
-              <Text style={styles.buttonText}>Add</Text>
+              <Text style={s.buttonText}>Add</Text>
             </TouchableOpacity>
           </Header>
 
-          <View style={styles.toolbar}>
-            <View style={styles.searchBox}>
+          <View style={s.toolbar}>
+            <View style={s.searchBox}>
               <Ionicons name="search-outline" size={19} color={C.muted} />
               <TextInput
-                style={styles.searchInput}
+                style={s.searchInput}
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search cosmetic name"
@@ -671,7 +671,7 @@ export default function CosmeticManagementScreen() {
             data={visible}
             keyExtractor={(c) => c.id}
             contentContainerStyle={[
-              styles.list,
+              s.list,
               { paddingBottom: insets.bottom + 24 },
             ]}
             keyboardShouldPersistTaps="handled"
@@ -684,12 +684,12 @@ export default function CosmeticManagementScreen() {
               />
             }
             ListEmptyComponent={
-              <View style={styles.empty}>
+              <View style={s.empty}>
                 <Ionicons name="ribbon-outline" size={40} color={C.muted} />
-                <Text style={styles.emptyTitle}>
+                <Text style={s.emptyTitle}>
                   {cosmetics.length === 0 ? "No cosmetics yet" : "No matches"}
                 </Text>
-                <Text style={styles.muted}>
+                <Text style={s.muted}>
                   {cosmetics.length === 0
                     ? "Tap Add to create the first record."
                     : "Try another name or filter."}
@@ -698,7 +698,7 @@ export default function CosmeticManagementScreen() {
             }
             renderItem={({ item }) => (
               <TouchableOpacity
-                style={styles.card}
+                style={s.card}
                 onPress={() => startEditing(item)}
                 accessibilityRole="button"
                 accessibilityLabel={`Edit ${item.name}`}
@@ -706,45 +706,40 @@ export default function CosmeticManagementScreen() {
                 {item.image_url ? (
                   <Image
                     source={{ uri: item.image_url }}
-                    style={styles.thumbnail}
+                    style={s.thumbnail}
                     resizeMode="contain"
                   />
                 ) : (
-                  <View style={[styles.thumbnail, styles.thumbnailEmpty]}>
+                  <View style={[s.thumbnail, s.thumbnailEmpty]}>
                     <Ionicons name="image-outline" size={24} color={C.muted} />
                   </View>
                 )}
-                <View style={styles.flex}>
-                  <Text style={styles.name} numberOfLines={1}>
+                <View style={s.flex}>
+                  <Text style={s.name} numberOfLines={1}>
                     {item.name}
                   </Text>
-                  <Text style={styles.subtitle} numberOfLines={1}>
+                  <Text style={s.subtitle} numberOfLines={1}>
                     {item.cosmetic_type === "avatar" ? "Avatar" : "Frame"},{" "}
                     {item.ownership_count} owner(s)
                   </Text>
-                  <View style={styles.metaRow}>
-                    <View
-                      style={[
-                        styles.badge,
-                        item.is_active && styles.badgeActive,
-                      ]}
-                    >
+                  <View style={s.metaRow}>
+                    <View style={[s.badge, item.is_active && s.badgeActive]}>
                       <Text
                         style={[
-                          styles.badgeText,
-                          item.is_active && styles.badgeTextActive,
+                          s.badgeText,
+                          item.is_active && s.badgeTextActive,
                         ]}
                       >
                         {item.is_active ? "Active" : "Inactive"}
                       </Text>
                     </View>
-                    <Text style={styles.meta} numberOfLines={1}>
+                    <Text style={s.meta} numberOfLines={1}>
                       {unlockLabel(item)}
                     </Text>
                   </View>
                 </View>
                 <TouchableOpacity
-                  style={styles.iconButton}
+                  style={s.iconButton}
                   onPress={() => setSheet({ kind: "menu", cosmetic: item })}
                   accessibilityRole="button"
                   accessibilityLabel={`More actions for ${item.name}`}
@@ -762,22 +757,19 @@ export default function CosmeticManagementScreen() {
       </SafeAreaView>
 
       {showForm && (
-        <SafeAreaView
-          style={styles.overlayFill}
-          edges={["top", "left", "right"]}
-        >
+        <SafeAreaView style={s.overlayFill} edges={["top", "left", "right"]}>
           <Header
             title={editingId ? "Edit Cosmetic" : "Add Cosmetic"}
             onBack={requestCloseForm}
             icon="close"
           />
           <KeyboardAvoidingView
-            style={styles.screen}
+            style={s.screen}
             behavior={Platform.OS === "ios" ? "padding" : "height"}
           >
             <ScrollView
               ref={formScroll}
-              contentContainerStyle={styles.formContent}
+              contentContainerStyle={s.formContent}
               keyboardShouldPersistTaps="handled"
             >
               <Section title="Basics">
@@ -793,7 +785,7 @@ export default function CosmeticManagementScreen() {
                   onChange={(v) => updateField("description", v)}
                   multiline
                 />
-                <Text style={styles.label}>Cosmetic Type *</Text>
+                <Text style={s.label}>Cosmetic Type *</Text>
                 <Chips
                   options={[
                     { label: "Avatar", value: "avatar" },
@@ -812,29 +804,26 @@ export default function CosmeticManagementScreen() {
                 {currentImage ? (
                   <Image
                     source={{ uri: currentImage }}
-                    style={styles.preview}
+                    style={s.preview}
                     resizeMode="contain"
                   />
                 ) : null}
-                <TouchableOpacity
-                  style={styles.outlineButton}
-                  onPress={pickImage}
-                >
+                <TouchableOpacity style={s.outlineButton} onPress={pickImage}>
                   <Ionicons name="image-outline" size={18} color={C.teal} />
-                  <Text style={styles.outlineButtonText}>
+                  <Text style={s.outlineButtonText}>
                     {currentImage ? "Change Image" : "Select Image"}
                   </Text>
                 </TouchableOpacity>
                 {currentImage ? (
                   <TouchableOpacity
-                    style={styles.removeButton}
+                    style={s.removeButton}
                     onPress={() => {
                       setPicked(null);
                       updateField("image_url", "");
                     }}
                   >
                     <Ionicons name="trash-outline" size={17} color={C.red} />
-                    <Text style={styles.removeText}>Remove Image</Text>
+                    <Text style={s.removeText}>Remove Image</Text>
                   </TouchableOpacity>
                 ) : null}
               </Section>
@@ -856,13 +845,13 @@ export default function CosmeticManagementScreen() {
                   }}
                 />
                 {form.unlock_method === "species" && (
-                  <View style={styles.field}>
-                    <Text style={styles.label}>Species *</Text>
+                  <View style={s.field}>
+                    <Text style={s.label}>Species *</Text>
                     <TouchableOpacity
                       style={[
-                        styles.input,
-                        styles.row,
-                        errors.unlock_species_id ? styles.inputError : null,
+                        s.input,
+                        s.row,
+                        errors.unlock_species_id ? s.inputError : null,
                       ]}
                       onPress={() => {
                         Keyboard.dismiss();
@@ -873,7 +862,7 @@ export default function CosmeticManagementScreen() {
                     >
                       <Text
                         style={[
-                          styles.flex,
+                          s.flex,
                           { color: form.unlock_species_id ? C.text : C.muted },
                         ]}
                       >
@@ -884,15 +873,15 @@ export default function CosmeticManagementScreen() {
                       <Ionicons name="chevron-down" size={18} color={C.teal} />
                     </TouchableOpacity>
                     {errors.unlock_species_id && (
-                      <Text style={styles.errorText}>
+                      <Text style={s.errorText}>
                         {errors.unlock_species_id}
                       </Text>
                     )}
                   </View>
                 )}
                 {form.unlock_method === "category" && (
-                  <View style={styles.field}>
-                    <Text style={styles.label}>Category *</Text>
+                  <View style={s.field}>
+                    <Text style={s.label}>Category *</Text>
                     <Chips
                       options={categories.map((item) => ({
                         value: item.id,
@@ -902,7 +891,7 @@ export default function CosmeticManagementScreen() {
                       onSelect={(id) => updateField("unlock_category_id", id)}
                     />
                     {errors.unlock_category_id && (
-                      <Text style={styles.errorText}>
+                      <Text style={s.errorText}>
                         {errors.unlock_category_id}
                       </Text>
                     )}
@@ -923,22 +912,22 @@ export default function CosmeticManagementScreen() {
                   />
                 )}
                 {form.unlock_method === "redemption" && (
-                  <Text style={styles.muted}>
+                  <Text style={s.muted}>
                     Visitors obtain this cosmetic through redemption.
                   </Text>
                 )}
                 {form.unlock_method === "admin" && (
-                  <Text style={styles.muted}>
+                  <Text style={s.muted}>
                     Staff grant this cosmetic manually.
                   </Text>
                 )}
               </Section>
 
               <Section title="Visibility">
-                <View style={styles.row}>
-                  <View style={styles.flex}>
-                    <Text style={styles.label}>Active Cosmetic</Text>
-                    <Text style={styles.muted}>
+                <View style={s.row}>
+                  <View style={s.flex}>
+                    <Text style={s.label}>Active Cosmetic</Text>
+                    <Text style={s.muted}>
                       Turn off to mark this cosmetic inactive.
                     </Text>
                   </View>
@@ -952,34 +941,25 @@ export default function CosmeticManagementScreen() {
             </ScrollView>
 
             <View
-              style={[
-                styles.footer,
-                { paddingBottom: Math.max(insets.bottom, 14) },
-              ]}
+              style={[s.footer, { paddingBottom: Math.max(insets.bottom, 14) }]}
             >
               {Object.values(errors).some(Boolean) && (
-                <Text style={styles.footerError}>
-                  Fix the highlighted fields.
-                </Text>
+                <Text style={s.footerError}>Fix the highlighted fields.</Text>
               )}
-              <View style={styles.footerButtons}>
+              <View style={s.footerButtons}>
                 <TouchableOpacity
-                  style={styles.secondary}
+                  style={s.secondary}
                   onPress={requestCloseForm}
                   disabled={saving}
                 >
-                  <Text style={styles.secondaryText}>Cancel</Text>
+                  <Text style={s.secondaryText}>Cancel</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[
-                    styles.primary,
-                    styles.flex,
-                    saving && styles.disabled,
-                  ]}
+                  style={[s.primary, s.flex, saving && s.disabled]}
                   onPress={handleSave}
                   disabled={saving}
                 >
-                  <Text style={styles.buttonText}>
+                  <Text style={s.buttonText}>
                     {saving ? "Saving..." : "Save Cosmetic"}
                   </Text>
                 </TouchableOpacity>
@@ -990,24 +970,18 @@ export default function CosmeticManagementScreen() {
       )}
 
       {pickingSpecies && (
-        <KeyboardAvoidingView
-          style={[styles.overlayFill, styles.dim]}
-          behavior="padding"
-        >
+        <KeyboardAvoidingView style={[s.overlayFill, s.dim]} behavior="padding">
           <Pressable
-            style={styles.flex}
+            style={s.flex}
             onPress={() => setPickingSpecies(false)}
             accessibilityLabel="Close"
           />
           <View
-            style={[
-              styles.sheet,
-              { paddingBottom: Math.max(insets.bottom, 16) },
-            ]}
+            style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}
           >
-            <Text style={styles.sheetTitle}>Select species</Text>
+            <Text style={s.sheetTitle}>Select species</Text>
             <TextInput
-              style={styles.input}
+              style={s.input}
               value={speciesQuery}
               onChangeText={setSpeciesQuery}
               placeholder="Search by common name"
@@ -1015,7 +989,7 @@ export default function CosmeticManagementScreen() {
               autoCorrect={false}
             />
             <FlatList
-              style={styles.results}
+              style={s.results}
               data={species.filter((item) =>
                 item.common_name
                   .toLowerCase()
@@ -1024,7 +998,7 @@ export default function CosmeticManagementScreen() {
               keyExtractor={(item) => item.id}
               keyboardShouldPersistTaps="handled"
               ListEmptyComponent={
-                <Text style={styles.muted}>No species found.</Text>
+                <Text style={s.muted}>No species found.</Text>
               }
               renderItem={({ item }) => (
                 <MenuItem
@@ -1046,32 +1020,26 @@ export default function CosmeticManagementScreen() {
               )}
             />
             <TouchableOpacity
-              style={[styles.secondary, styles.spaced]}
+              style={[s.secondary, s.spaced]}
               onPress={() => setPickingSpecies(false)}
             >
-              <Text style={styles.secondaryText}>Close</Text>
+              <Text style={s.secondaryText}>Close</Text>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
       )}
 
       {sheet && (
-        <KeyboardAvoidingView
-          style={[styles.overlayFill, styles.dim]}
-          behavior="padding"
-        >
+        <KeyboardAvoidingView style={[s.overlayFill, s.dim]} behavior="padding">
           <Pressable
-            style={styles.flex}
+            style={s.flex}
             onPress={closeSheet}
             accessibilityLabel="Close"
           />
           <View
-            style={[
-              styles.sheet,
-              { paddingBottom: Math.max(insets.bottom, 16) },
-            ]}
+            style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}
           >
-            <Text style={styles.sheetTitle} numberOfLines={1}>
+            <Text style={s.sheetTitle} numberOfLines={1}>
               {sheet.kind === "grant"
                 ? "Grant "
                 : sheet.kind === "owners"
@@ -1116,7 +1084,7 @@ export default function CosmeticManagementScreen() {
             {sheet.kind === "grant" && (
               <>
                 <TextInput
-                  style={styles.input}
+                  style={s.input}
                   value={visitor ? visitor.username : visitorQuery}
                   onChangeText={(v) => {
                     setVisitor(null);
@@ -1129,13 +1097,13 @@ export default function CosmeticManagementScreen() {
                 />
                 {!visitor && (
                   <ScrollView
-                    style={styles.results}
+                    style={s.results}
                     keyboardShouldPersistTaps="handled"
                   >
                     {searching ? (
                       <ActivityIndicator color={C.teal} />
                     ) : visitors.length === 0 ? (
-                      <Text style={styles.muted}>
+                      <Text style={s.muted}>
                         {visitorQuery.trim().length < 2
                           ? "Type at least 2 characters."
                           : "No visitors found."}
@@ -1154,14 +1122,14 @@ export default function CosmeticManagementScreen() {
                 )}
                 <TouchableOpacity
                   style={[
-                    styles.primary,
-                    styles.spaced,
-                    (!visitor || granting) && styles.disabled,
+                    s.primary,
+                    s.spaced,
+                    (!visitor || granting) && s.disabled,
                   ]}
                   onPress={() => confirmGrant(sheet.cosmetic)}
                   disabled={!visitor || granting}
                 >
-                  <Text style={styles.buttonText}>
+                  <Text style={s.buttonText}>
                     {granting ? "Granting..." : "Grant Cosmetic"}
                   </Text>
                 </TouchableOpacity>
@@ -1173,20 +1141,20 @@ export default function CosmeticManagementScreen() {
                 <ActivityIndicator color={C.teal} />
               ) : (
                 <FlatList
-                  style={styles.results}
+                  style={s.results}
                   data={owners}
                   keyExtractor={(o) => o.user_id}
                   ListEmptyComponent={
-                    <Text style={styles.muted}>
+                    <Text style={s.muted}>
                       No visitors own this cosmetic yet.
                     </Text>
                   }
                   renderItem={({ item }) => (
-                    <View style={styles.owner}>
-                      <Text style={styles.name}>
+                    <View style={s.owner}>
+                      <Text style={s.name}>
                         {item.display_name || "Unnamed Visitor"}
                       </Text>
-                      <Text style={styles.muted}>
+                      <Text style={s.muted}>
                         Obtained from {item.obtained_from} on{" "}
                         {new Date(item.obtained_at).toLocaleDateString()}
                       </Text>
@@ -1196,10 +1164,10 @@ export default function CosmeticManagementScreen() {
               ))}
 
             <TouchableOpacity
-              style={[styles.secondary, styles.spaced]}
+              style={[s.secondary, s.spaced]}
               onPress={closeSheet}
             >
-              <Text style={styles.secondaryText}>Close</Text>
+              <Text style={s.secondaryText}>Close</Text>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -1220,16 +1188,16 @@ function Header({
   children?: ReactNode;
 }) {
   return (
-    <View style={styles.header}>
+    <View style={s.header}>
       <TouchableOpacity
-        style={styles.iconButton}
+        style={s.iconButton}
         onPress={onBack}
         accessibilityRole="button"
         accessibilityLabel={icon === "close" ? "Close" : "Go back"}
       >
         <Ionicons name={icon} size={24} color={C.text} />
       </TouchableOpacity>
-      <Text style={styles.headerTitle} numberOfLines={1}>
+      <Text style={s.headerTitle} numberOfLines={1}>
         {title}
       </Text>
       {children}
@@ -1239,8 +1207,8 @@ function Header({
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
+    <View style={s.section}>
+      <Text style={s.sectionTitle}>{title}</Text>
       {children}
     </View>
   );
@@ -1256,20 +1224,18 @@ function Segmented<T extends string>({
   onSelect: (value: T) => void;
 }) {
   return (
-    <View style={styles.segmented}>
+    <View style={s.segmented}>
       {options.map((option) => {
         const active = option === selected;
         return (
           <TouchableOpacity
             key={option}
-            style={[styles.segment, active && styles.segmentActive]}
+            style={[s.segment, active && s.segmentActive]}
             onPress={() => onSelect(option)}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
           >
-            <Text
-              style={[styles.segmentText, active && styles.segmentTextActive]}
-            >
+            <Text style={[s.segmentText, active && s.segmentTextActive]}>
               {option}
             </Text>
           </TouchableOpacity>
@@ -1289,18 +1255,18 @@ function Chips({
   onSelect: (value: string) => void;
 }) {
   return (
-    <View style={styles.chipRow}>
+    <View style={s.chipRow}>
       {options.map((option) => {
         const active = option.value === selected;
         return (
           <TouchableOpacity
             key={option.value}
-            style={[styles.chip, active && styles.chipSelected]}
+            style={[s.chip, active && s.chipSelected]}
             onPress={() => onSelect(option.value)}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
           >
-            <Text style={[styles.chipText, active && styles.chipTextSelected]}>
+            <Text style={[s.chipText, active && s.chipTextSelected]}>
               {option.label}
             </Text>
           </TouchableOpacity>
@@ -1323,12 +1289,12 @@ function MenuItem({
 }) {
   return (
     <TouchableOpacity
-      style={styles.menuItem}
+      style={s.menuItem}
       onPress={onPress}
       accessibilityRole="button"
     >
       <Ionicons name={icon} size={22} color={destructive ? C.red : C.teal} />
-      <Text style={[styles.menuItemText, destructive && { color: C.red }]}>
+      <Text style={[s.menuItemText, destructive && { color: C.red }]}>
         {label}
       </Text>
     </TouchableOpacity>
@@ -1351,14 +1317,10 @@ function Field({
   error?: string;
 }) {
   return (
-    <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+    <View style={s.field}>
+      <Text style={s.label}>{label}</Text>
       <TextInput
-        style={[
-          styles.input,
-          multiline && styles.multiline,
-          error ? styles.inputError : null,
-        ]}
+        style={[s.input, multiline && s.multiline, error ? s.inputError : null]}
         value={value}
         onChangeText={onChange}
         multiline={multiline}
@@ -1367,12 +1329,15 @@ function Field({
         placeholder={`Enter ${label.replace(" *", "").toLowerCase()}`}
         placeholderTextColor={C.muted}
       />
-      {error && <Text style={styles.errorText}>{error}</Text>}
+      {error && <Text style={s.errorText}>{error}</Text>}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   safe: { flex: 1, backgroundColor: C.white },
   screen: { flex: 1, backgroundColor: C.bg },
   flex: { flex: 1 },
@@ -1386,6 +1351,9 @@ const styles = StyleSheet.create({
   },
   muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
 
+  // ==========================================
+  // HEADER & NAVIGATION
+  // ==========================================
   header: {
     height: 56,
     flexDirection: "row",
@@ -1420,6 +1388,9 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: C.white, fontWeight: "800" },
 
+  // ==========================================
+  // SEARCH & FILTERS
+  // ==========================================
   toolbar: { padding: 16, paddingBottom: 8, gap: 10 },
   searchBox: {
     height: 46,
@@ -1450,6 +1421,9 @@ const styles = StyleSheet.create({
   segmentText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
   segmentTextActive: { color: C.teal, fontWeight: "800" },
 
+  // ==========================================
+  // ANIMAL LIST
+  // ==========================================
   list: { padding: 16, paddingTop: 8 },
   card: {
     flexDirection: "row",
@@ -1486,6 +1460,9 @@ const styles = StyleSheet.create({
   empty: { alignItems: "center", paddingTop: 60, gap: 6 },
   emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
 
+  // ==========================================
+  // FORM OVERLAY & LAYOUT
+  // ==========================================
   overlayFill: {
     position: "absolute",
     top: 0,
@@ -1511,6 +1488,12 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   field: { marginBottom: 14 },
+  row: { flexDirection: "row", alignItems: "center", gap: 12 },
+  spaced: { marginTop: 14 },
+
+  // ==========================================
+  // FORM FIELDS & VALIDATION
+  // ==========================================
   label: { fontSize: 13, fontWeight: "700", color: C.text, marginBottom: 7 },
   input: {
     borderWidth: 1,
@@ -1524,6 +1507,10 @@ const styles = StyleSheet.create({
   inputError: { borderColor: C.red, backgroundColor: C.redPale },
   errorText: { color: C.red, fontSize: 12, marginTop: 5 },
   multiline: { height: 110 },
+
+  // ==========================================
+  // TAGS & CATEGORY SELECTION
+  // ==========================================
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
   chip: {
     minHeight: 38,
@@ -1537,6 +1524,10 @@ const styles = StyleSheet.create({
   chipSelected: { backgroundColor: C.teal, borderColor: C.teal },
   chipText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
   chipTextSelected: { color: C.white },
+
+  // ==========================================
+  // IMAGE PREVIEW
+  // ==========================================
   preview: {
     width: "100%",
     aspectRatio: 1,
@@ -1544,6 +1535,10 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     backgroundColor: C.chip,
   },
+
+  // ==========================================
+  // FORM ACTIONS
+  // ==========================================
   outlineButton: {
     height: 46,
     flexDirection: "row",
@@ -1564,8 +1559,10 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   removeText: { color: C.red, fontWeight: "800" },
-  row: { flexDirection: "row", alignItems: "center", gap: 12 },
 
+  // ==========================================
+  // FOOTER & SUBMISSION BUTTONS
+  // ==========================================
   footer: {
     paddingHorizontal: 16,
     paddingTop: 12,
@@ -1593,8 +1590,10 @@ const styles = StyleSheet.create({
   },
   secondaryText: { color: C.teal, fontWeight: "800" },
   disabled: { opacity: 0.5 },
-  spaced: { marginTop: 14 },
 
+  // ==========================================
+  // BOTTOM SHEET & MENU
+  // ==========================================
   sheet: {
     maxHeight: "80%",
     backgroundColor: C.white,
@@ -1617,6 +1616,10 @@ const styles = StyleSheet.create({
     borderBottomColor: C.border,
   },
   menuItemText: { flex: 1, fontSize: 14, fontWeight: "700", color: C.text },
+
+  // ==========================================
+  // SEARCH RESULTS & OWNER INFORMATION
+  // ==========================================
   results: { flexGrow: 0, flexShrink: 1, maxHeight: 260, marginTop: 8 },
   owner: {
     padding: 12,

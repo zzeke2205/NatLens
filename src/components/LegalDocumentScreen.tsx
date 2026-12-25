@@ -1,11 +1,11 @@
 import { Feather } from "@expo/vector-icons";
 import { router } from "expo-router";
 import {
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -35,48 +35,48 @@ export default function LegalDocumentScreen({
   sections,
 }: Props) {
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
-      <View style={styles.header}>
+    <SafeAreaView style={s.safeArea} edges={["top", "bottom"]}>
+      <View style={s.header}>
         <TouchableOpacity
           onPress={() => router.back()}
-          style={styles.backButton}
+          style={s.backButton}
           accessibilityRole="button"
           accessibilityLabel="Go back"
         >
           <Feather name="arrow-left" size={23} color={C.dark} />
         </TouchableOpacity>
 
-        <Text style={styles.headerTitle}>Legal Information</Text>
-        <View style={styles.headerSpacer} />
+        <Text style={s.headerTitle}>Legal Information</Text>
+        <View style={s.headerSpacer} />
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={s.content}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.subtitle}>{subtitle}</Text>
+        <Text style={s.title}>{title}</Text>
+        <Text style={s.subtitle}>{subtitle}</Text>
 
-        <View style={styles.metaCard}>
-          <Text style={styles.metaText}>Application: NatLens</Text>
-          <Text style={styles.metaText}>Last Updated: 25 December 2026</Text>
-          <Text style={styles.metaText}>Effective Date: Upon publication</Text>
+        <View style={s.metaCard}>
+          <Text style={s.metaText}>Application: NatLens</Text>
+          <Text style={s.metaText}>Last Updated: 25 December 2026</Text>
+          <Text style={s.metaText}>Effective Date: Upon publication</Text>
         </View>
 
         {sections.map((section, index) => (
-          <View key={`${section.heading}-${index}`} style={styles.section}>
-            <Text style={styles.sectionHeading}>{section.heading}</Text>
+          <View key={`${section.heading}-${index}`} style={s.section}>
+            <Text style={s.sectionHeading}>{section.heading}</Text>
 
             {section.paragraphs.map((paragraph, paragraphIndex) => (
-              <Text key={`${index}-${paragraphIndex}`} style={styles.paragraph}>
+              <Text key={`${index}-${paragraphIndex}`} style={s.paragraph}>
                 {paragraph}
               </Text>
             ))}
           </View>
         ))}
 
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>
+        <View style={s.footer}>
+          <Text style={s.footerText}>
             NatLens — Independent FYP project by Zeke, UMS.
           </Text>
         </View>
@@ -85,11 +85,22 @@ export default function LegalDocumentScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   safeArea: {
     flex: 1,
     backgroundColor: C.background,
   },
+  content: {
+    padding: 22,
+    paddingBottom: 45,
+  },
+
+  // ==========================================
+  // HEADER & NAVIGATION
+  // ==========================================
   header: {
     height: 54,
     paddingHorizontal: 18,
@@ -112,10 +123,10 @@ const styles = StyleSheet.create({
   headerSpacer: {
     width: 40,
   },
-  content: {
-    padding: 22,
-    paddingBottom: 45,
-  },
+
+  // ==========================================
+  // PAGE TITLE & DESCRIPTION
+  // ==========================================
   title: {
     fontSize: 27,
     fontWeight: "900",
@@ -128,6 +139,10 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     marginBottom: 18,
   },
+
+  // ==========================================
+  // DOCUMENT METADATA
+  // ==========================================
   metaCard: {
     backgroundColor: C.white,
     borderRadius: 14,
@@ -139,6 +154,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: C.secondary,
   },
+
+  // ==========================================
+  // DOCUMENT CONTENT
+  // ==========================================
   section: {
     marginBottom: 22,
   },
@@ -154,6 +173,10 @@ const styles = StyleSheet.create({
     color: C.secondary,
     marginBottom: 9,
   },
+
+  // ==========================================
+  // FOOTER
+  // ==========================================
   footer: {
     borderTopWidth: 1,
     borderTopColor: C.border,

@@ -42,11 +42,11 @@ export function TabButton({
     <Pressable
       {...props}
       ref={undefined}
-      style={({ pressed }) => (pressed ? styles.pressed : undefined)}
+      style={({ pressed }) => (pressed ? s.pressed : undefined)}
     >
       <ThemedView
         type={isFocused ? "backgroundSelected" : "backgroundElement"}
-        style={styles.tabButtonView}
+        style={s.tabButtonView}
       >
         <ThemedText
           type="small"
@@ -64,16 +64,16 @@ export function CustomTabList(props: TabListProps) {
   const colors = Colors[scheme === "dark" ? "dark" : "light"];
 
   return (
-    <View {...props} style={styles.tabListContainer}>
-      <ThemedView type="backgroundElement" style={styles.innerContainer}>
-        <ThemedText type="smallBold" style={styles.brandText}>
+    <View {...props} style={s.tabListContainer}>
+      <ThemedView type="backgroundElement" style={s.innerContainer}>
+        <ThemedText type="smallBold" style={s.brandText}>
           Expo Starter
         </ThemedText>
 
         {props.children}
 
         <ExternalLink href="https://docs.expo.dev" asChild>
-          <Pressable style={styles.externalPressable}>
+          <Pressable style={s.externalPressable}>
             <ThemedText type="link">Docs</ThemedText>
             <SymbolView
               tintColor={colors.text}
@@ -87,7 +87,7 @@ export function CustomTabList(props: TabListProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
   tabListContainer: {
     position: "absolute",
     width: "100%",

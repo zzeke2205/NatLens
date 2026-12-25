@@ -28,9 +28,9 @@ const TAB_ITEMS = {
     activeIcon: "map",
   },
   missions: {
-    label: "Tasks",
-    icon: "checkbox-outline",
-    activeIcon: "checkbox",
+    label: "Mission",
+    icon: "compass-outline",
+    activeIcon: "compass-outline",
   },
   profile: {
     label: "Profile",

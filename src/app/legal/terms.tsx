@@ -1,5 +1,5 @@
 import LegalDocumentScreen, {
-    LegalSection,
+  LegalSection,
 } from "@/components/LegalDocumentScreen";
 
 const sections: LegalSection[] = [
@@ -100,7 +100,7 @@ const sections: LegalSection[] = [
     heading: "13. Contact",
     paragraphs: [
       "For questions about these Terms, contact: mhaziqasri3@gmail.com",
-      "Operator: Zeke — Independent Developer of NatLens.",
+      "Operator: Muhammad Haziq B Mohd Asri — Independent Developer of NatLens.",
     ],
   },
 ];

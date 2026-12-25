@@ -130,66 +130,64 @@ export default function StaffDashboardScreen() {
 
   if (checkingAccess) {
     return (
-      <SafeAreaView style={styles.loadingContainer}>
+      <SafeAreaView style={s.loadingContainer}>
         <ActivityIndicator size="large" color={C.teal} />
-        <Text style={styles.loadingText}>Checking staff access...</Text>
+        <Text style={s.loadingText}>Checking staff access...</Text>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.page}>
+    <SafeAreaView style={s.page}>
       <StatusBar style="dark" />
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={s.scrollContent}
         showsVerticalScrollIndicator={false}
       >
         {/* Header */}
-        <View style={styles.header}>
+        <View style={s.header}>
           <View>
-            <Text style={styles.brand}>NATLENS</Text>
-            <Text style={styles.headerTitle}>Staff Dashboard</Text>
-            <Text style={styles.headerSubtitle}>Manage your zoo platform.</Text>
+            <Text style={s.brand}>NATLENS</Text>
+            <Text style={s.headerTitle}>Staff Dashboard</Text>
+            <Text style={s.headerSubtitle}>Manage your zoo platform.</Text>
           </View>
 
           <TouchableOpacity
-            style={styles.logoutButton}
+            style={s.logoutButton}
             onPress={handleLogout}
             disabled={loggingOut}
             activeOpacity={0.75}
           >
             <Ionicons name="log-out-outline" size={17} color={C.red} />
-            <Text style={styles.logoutText}>
+            <Text style={s.logoutText}>
               {loggingOut ? "Logging out..." : "Logout"}
             </Text>
           </TouchableOpacity>
         </View>
 
         {/* Welcome Card */}
-        <View style={styles.welcomeCard}>
-          <Text style={styles.welcomeLabel}>STAFF PORTAL</Text>
-          <Text style={styles.welcomeTitle}>Welcome back!</Text>
-          <Text style={styles.welcomeDescription}>
+        <View style={s.welcomeCard}>
+          <Text style={s.welcomeLabel}>STAFF PORTAL</Text>
+          <Text style={s.welcomeTitle}>Welcome back!</Text>
+          <Text style={s.welcomeDescription}>
             Select a management section to get started.
           </Text>
         </View>
 
         {/* Available Management */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Management</Text>
-          <Text style={styles.sectionCount}>
-            {managementItems.length} available
-          </Text>
+        <View style={s.sectionHeader}>
+          <Text style={s.sectionTitle}>Management</Text>
+          <Text style={s.sectionCount}>{managementItems.length} available</Text>
         </View>
 
         {managementItems.map((item) => (
           <TouchableOpacity
             key={item.title}
-            style={styles.managementCard}
+            style={s.managementCard}
             onPress={() => router.push(item.route)}
             activeOpacity={0.75}
           >
-            <View style={styles.cardIcon}>
+            <View style={s.cardIcon}>
               <Ionicons
                 name={
                   item.icon as React.ComponentProps<typeof Ionicons>["name"]
@@ -199,21 +197,21 @@ export default function StaffDashboardScreen() {
               />
             </View>
 
-            <View style={styles.cardContent}>
-              <Text style={styles.cardTitle}>{item.title}</Text>
-              <Text style={styles.cardDescription}>{item.description}</Text>
+            <View style={s.cardContent}>
+              <Text style={s.cardTitle}>{item.title}</Text>
+              <Text style={s.cardDescription}>{item.description}</Text>
             </View>
 
             <Ionicons name="chevron-forward" size={20} color={C.teal} />
           </TouchableOpacity>
         ))}
-        <Text style={styles.footer}>NATLENS Staff Portal</Text>
+        <Text style={s.footer}>NATLENS Staff Portal</Text>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
   // ==========================================
   // LAYOUT
   // ==========================================

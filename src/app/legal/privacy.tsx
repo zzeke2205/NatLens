@@ -1,5 +1,5 @@
 import LegalDocumentScreen, {
-    LegalSection,
+  LegalSection,
 } from "@/components/LegalDocumentScreen";
 
 const sections: LegalSection[] = [
@@ -8,7 +8,7 @@ const sections: LegalSection[] = [
     paragraphs: [
       "This Privacy Notice explains how NatLens handles personal information when you use the application.",
       "NatLens is an independent Final Year Project developed at Universiti Malaysia Sabah (UMS), using Lok Kawi Wildlife Park as its study environment. It is not an official application or service of UMS or Lok Kawi Wildlife Park.",
-      "Operator: Zeke — Independent Developer of NatLens.",
+      "Operator: Muhammad Haziq B Mohd Asri — Independent Developer of NatLens.",
     ],
   },
   {

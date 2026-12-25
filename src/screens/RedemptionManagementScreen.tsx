@@ -74,7 +74,7 @@ const filters: FilterStatus[] = [
   "fulfilled",
 ];
 
-const STATUS_STYLES: Record<
+const STATUS_s: Record<
   RedemptionStatus,
   { color: string; background: string }
 > = {
@@ -259,21 +259,19 @@ export default function RedemptionManagementScreen() {
   };
 
   const renderRedemption = ({ item }: { item: Redemption }) => {
-    const statusStyle = STATUS_STYLES[item.status];
+    const statusStyle = STATUS_s[item.status];
     const isCosmetic = Boolean(item.rewards?.cosmetic_id);
     const canFulfill = item.status === "approved" && !isCosmetic;
 
     return (
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.rewardName}>
+      <View style={s.card}>
+        <View style={s.cardHeader}>
+          <Text style={s.rewardName}>
             {item.rewards?.name || "Unknown Reward"}
           </Text>
 
-          <View
-            style={[styles.badge, { backgroundColor: statusStyle.background }]}
-          >
-            <Text style={[styles.badgeText, { color: statusStyle.color }]}>
+          <View style={[s.badge, { backgroundColor: statusStyle.background }]}>
+            <Text style={[s.badgeText, { color: statusStyle.color }]}>
               {item.status === "approved" && isCosmetic
                 ? "Approved · Unlocked"
                 : capitalize(item.status)}
@@ -288,56 +286,56 @@ export default function RedemptionManagementScreen() {
           text={new Date(item.redeemed_at).toLocaleString()}
         />
 
-        <Text style={styles.idText} selectable>
+        <Text style={s.idText} selectable>
           ID: {item.id}
         </Text>
 
         {updatingId === item.id ? (
-          <ActivityIndicator color={C.teal} style={styles.spinner} />
+          <ActivityIndicator color={C.teal} style={s.spinner} />
         ) : item.status === "pending" ? (
-          <View style={styles.actions}>
+          <View style={s.actions}>
             <TouchableOpacity
               style={[
-                styles.actionButton,
-                styles.rejectButton,
-                updatingId !== null && styles.disabledButton,
+                s.actionButton,
+                s.rejectButton,
+                updatingId !== null && s.disabledButton,
               ]}
               onPress={() => updateStatus(item, "rejected")}
               disabled={updatingId !== null}
               accessibilityRole="button"
             >
               <Ionicons name="close" size={18} color={C.red} />
-              <Text style={styles.rejectText}>Reject</Text>
+              <Text style={s.rejectText}>Reject</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[
-                styles.actionButton,
-                styles.primaryButton,
-                updatingId !== null && styles.disabledButton,
+                s.actionButton,
+                s.primaryButton,
+                updatingId !== null && s.disabledButton,
               ]}
               onPress={() => updateStatus(item, "approved")}
               disabled={updatingId !== null}
               accessibilityRole="button"
             >
               <Ionicons name="checkmark" size={18} color={C.white} />
-              <Text style={styles.primaryText}>Approve</Text>
+              <Text style={s.primaryText}>Approve</Text>
             </TouchableOpacity>
           </View>
         ) : canFulfill ? (
-          <View style={styles.actions}>
+          <View style={s.actions}>
             <TouchableOpacity
               style={[
-                styles.actionButton,
-                styles.primaryButton,
-                updatingId !== null && styles.disabledButton,
+                s.actionButton,
+                s.primaryButton,
+                updatingId !== null && s.disabledButton,
               ]}
               onPress={() => updateStatus(item, "fulfilled")}
               disabled={updatingId !== null}
               accessibilityRole="button"
             >
               <Ionicons name="gift-outline" size={18} color={C.white} />
-              <Text style={styles.primaryText}>Mark as Fulfilled</Text>
+              <Text style={s.primaryText}>Mark as Fulfilled</Text>
             </TouchableOpacity>
           </View>
         ) : null}
@@ -346,49 +344,49 @@ export default function RedemptionManagementScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+    <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
       <Stack.Screen options={{ headerShown: false }} />
       <StatusBar style="dark" />
 
       {/* Header */}
-      <View style={styles.header}>
+      <View style={s.header}>
         <TouchableOpacity
-          style={styles.backButton}
+          style={s.backButton}
           onPress={goBack}
           accessibilityRole="button"
           accessibilityLabel="Go back"
         >
           <Ionicons name="chevron-back" size={24} color={C.text} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>
+        <Text style={s.headerTitle} numberOfLines={1}>
           Redemption Management
         </Text>
       </View>
 
       {loading || !isStaff ? (
-        <View style={styles.center}>
+        <View style={s.center}>
           {loading ? (
             <>
               <ActivityIndicator size="large" color={C.teal} />
-              <Text style={styles.muted}>Checking staff access...</Text>
+              <Text style={s.muted}>Checking staff access...</Text>
             </>
           ) : (
             <>
               <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
-              <Text style={styles.emptyTitle}>Access Denied</Text>
-              <Text style={styles.muted}>
+              <Text style={s.emptyTitle}>Access Denied</Text>
+              <Text style={s.muted}>
                 You do not have permission to access redemption management.
               </Text>
             </>
           )}
         </View>
       ) : (
-        <View style={styles.screen}>
+        <View style={s.screen}>
           {/* Search and filters */}
-          <View style={styles.searchBox}>
+          <View style={s.searchBox}>
             <Ionicons name="search-outline" size={19} color={C.muted} />
             <TextInput
-              style={styles.searchInput}
+              style={s.searchInput}
               value={search}
               onChangeText={setSearch}
               placeholder="Search visitor, reward or ID"
@@ -412,7 +410,7 @@ export default function RedemptionManagementScreen() {
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.filterRow}
+              contentContainerStyle={s.filterRow}
               keyboardShouldPersistTaps="handled"
             >
               {filters.map((filter) => {
@@ -421,17 +419,12 @@ export default function RedemptionManagementScreen() {
                 return (
                   <TouchableOpacity
                     key={filter}
-                    style={[styles.filter, active && styles.filterActive]}
+                    style={[s.filter, active && s.filterActive]}
                     onPress={() => setSelectedFilter(filter)}
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
                   >
-                    <Text
-                      style={[
-                        styles.filterText,
-                        active && styles.filterTextActive,
-                      ]}
-                    >
+                    <Text style={[s.filterText, active && s.filterTextActive]}>
                       {capitalize(filter)} ({countByStatus(filter)})
                     </Text>
                   </TouchableOpacity>
@@ -447,7 +440,7 @@ export default function RedemptionManagementScreen() {
             extraData={updatingId}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
-              styles.list,
+              s.list,
               { paddingBottom: insets.bottom + 24 },
             ]}
             refreshControl={
@@ -459,12 +452,12 @@ export default function RedemptionManagementScreen() {
               />
             }
             ListEmptyComponent={
-              <View style={styles.empty}>
+              <View style={s.empty}>
                 <Ionicons name="gift-outline" size={40} color={C.muted} />
-                <Text style={styles.emptyTitle}>
+                <Text style={s.emptyTitle}>
                   {query ? "No matches" : "Nothing here"}
                 </Text>
-                <Text style={styles.muted}>
+                <Text style={s.muted}>
                   {query
                     ? "Try another search or filter."
                     : "No redemption requests found for this filter."}
@@ -486,14 +479,17 @@ function Detail({
   text: string;
 }) {
   return (
-    <View style={styles.detailRow}>
+    <View style={s.detailRow}>
       <Ionicons name={icon} size={15} color={C.muted} />
-      <Text style={styles.detail}>{text}</Text>
+      <Text style={s.detail}>{text}</Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   safe: { flex: 1, backgroundColor: C.white },
   screen: { flex: 1, backgroundColor: C.bg },
   center: {
@@ -504,7 +500,10 @@ const styles = StyleSheet.create({
     padding: 25,
     backgroundColor: C.bg,
   },
-  muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
+
+  // ==========================================
+  // HEADER & NAVIGATION
+  // ==========================================
   header: {
     height: 56,
     flexDirection: "row",
@@ -527,6 +526,10 @@ const styles = StyleSheet.create({
     color: C.text,
     marginLeft: 4,
   },
+
+  // ==========================================
+  // SEARCH & FILTERS
+  // ==========================================
   searchBox: {
     height: 46,
     flexDirection: "row",
@@ -554,6 +557,10 @@ const styles = StyleSheet.create({
   filterActive: { backgroundColor: C.teal, borderColor: C.teal },
   filterText: { fontSize: 12, fontWeight: "700", color: C.textSoft },
   filterTextActive: { color: C.white },
+
+  // ==========================================
+  // REWARD LIST & CARDS
+  // ==========================================
   list: { padding: 16, paddingTop: 8 },
   card: {
     backgroundColor: C.white,
@@ -570,8 +577,16 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   rewardName: { flex: 1, fontSize: 15, fontWeight: "800", color: C.text },
+
+  // ==========================================
+  // STATUS BADGES
+  // ==========================================
   badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
   badgeText: { fontSize: 10, fontWeight: "800" },
+
+  // ==========================================
+  // REWARD DETAILS
+  // ==========================================
   detailRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -580,7 +595,10 @@ const styles = StyleSheet.create({
   },
   detail: { flex: 1, fontSize: 13, color: C.textSoft },
   idText: { fontSize: 10, color: C.muted, marginTop: 10 },
-  spinner: { height: 44, marginTop: 12 },
+
+  // ==========================================
+  // ACTION BUTTONS
+  // ==========================================
   actions: { flexDirection: "row", gap: 10, marginTop: 12 },
   actionButton: {
     flex: 1,
@@ -597,6 +615,12 @@ const styles = StyleSheet.create({
   rejectButton: { backgroundColor: C.white, borderColor: C.red },
   rejectText: { color: C.red, fontWeight: "800" },
   disabledButton: { opacity: 0.5 },
+
+  // ==========================================
+  // LOADING & EMPTY STATES
+  // ==========================================
+  spinner: { height: 44, marginTop: 12 },
   empty: { alignItems: "center", paddingTop: 60, gap: 6 },
   emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
+  muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
 });

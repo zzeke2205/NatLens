@@ -2,7 +2,7 @@ import { supabase } from "@/lib/supabase";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -20,6 +20,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import Animated, {
+  Easing,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -164,6 +165,101 @@ function PressableScale({
   );
 }
 
+// ==========================================
+// PROGRESS ANIMATIONS
+// ==========================================
+
+const DIGIT_HEIGHT = 40;
+const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const PROGRESS_TIMING = { duration: 850, easing: Easing.out(Easing.cubic) };
+
+// Animates to the target, restarting from zero whenever playKey changes
+function useReplayValue(target: number, playKey: number) {
+  const value = useSharedValue(0);
+  const lastKey = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (lastKey.current !== playKey) {
+      lastKey.current = playKey;
+      value.set(0);
+    }
+
+    value.set(withTiming(target, PROGRESS_TIMING));
+  }, [target, playKey, value]);
+
+  return value;
+}
+
+function OdometerDigit({ digit, playKey }: { digit: number; playKey: number }) {
+  const position = useReplayValue(digit, playKey);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -position.get() * DIGIT_HEIGHT }],
+  }));
+
+  return (
+    <View style={s.digitWindow}>
+      <Animated.View style={animatedStyle}>
+        {DIGITS.map((number) => (
+          <Text key={number} style={s.progressCount}>
+            {number}
+          </Text>
+        ))}
+      </Animated.View>
+    </View>
+  );
+}
+
+function OdometerCount({
+  value,
+  total,
+  playKey,
+}: {
+  value: number;
+  total: number;
+  playKey: number;
+}) {
+  const digits = String(value).split("").map(Number);
+
+  return (
+    <View
+      style={s.countRow}
+      accessible
+      accessibilityLabel={`${value} of ${total} animals discovered`}
+    >
+      {digits.map((digit, index) => (
+        // Keyed from the right, so the ones column stays the ones column
+        <OdometerDigit
+          key={digits.length - index}
+          digit={digit}
+          playKey={playKey}
+        />
+      ))}
+      <Text style={s.progressCount}> / {total}</Text>
+    </View>
+  );
+}
+
+function ProgressBar({
+  progress,
+  playKey,
+}: {
+  progress: number; // from 0 to 1
+  playKey: number;
+}) {
+  const fill = useReplayValue(progress, playKey);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    width: `${fill.get() * 100}%`,
+  }));
+
+  return (
+    <View style={s.progressTrack}>
+      <Animated.View style={[s.progressFill, animatedStyle]} />
+    </View>
+  );
+}
+
 export default function ZooDexScreen() {
   const { width: screenWidth } = useWindowDimensions();
 
@@ -194,6 +290,15 @@ export default function ZooDexScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const hasLoaded = useRef(false);
+
+  // Changes each time the tab is opened, which replays the progress animation
+  const [playKey, setPlayKey] = useState(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      setPlayKey((previous) => previous + 1);
+    }, []),
+  );
 
   // Reload whenever the tab is opened, so new discoveries appear
   useFocusEffect(
@@ -476,11 +581,17 @@ export default function ZooDexScreen() {
             <View>
               <Text style={s.progressLabel}>Collection progress</Text>
 
-              <Text style={s.progressCount}>
-                {hasProgress
-                  ? `${discoveredCount} / ${animals.length}`
-                  : "— / —"}
-              </Text>
+              {hasProgress ? (
+                <OdometerCount
+                  value={discoveredCount}
+                  total={animals.length}
+                  playKey={playKey}
+                />
+              ) : (
+                <View style={s.countRow}>
+                  <Text style={s.progressCount}>— / —</Text>
+                </View>
+              )}
 
               <Text style={s.progressMessage}>
                 {hasProgress
@@ -502,20 +613,10 @@ export default function ZooDexScreen() {
             </PressableScale>
           </View>
 
-          <View style={s.progressTrack}>
-            <View
-              style={[
-                s.progressFill,
-                {
-                  width: `${
-                    animals.length > 0
-                      ? (discoveredCount / animals.length) * 100
-                      : 0
-                  }%`,
-                },
-              ]}
-            />
-          </View>
+          <ProgressBar
+            progress={animals.length > 0 ? discoveredCount / animals.length : 0}
+            playKey={playKey}
+          />
         </View>
 
         {/* Animal collection */}
@@ -935,12 +1036,21 @@ const s = StyleSheet.create({
     color: C.muted,
     fontSize: 13,
   },
+  countRow: {
+    flexDirection: "row",
+    marginTop: 5,
+  },
+  digitWindow: {
+    height: DIGIT_HEIGHT,
+    overflow: "hidden",
+  },
   progressCount: {
+    height: DIGIT_HEIGHT,
+    lineHeight: DIGIT_HEIGHT,
     color: C.text,
     fontSize: 30,
     fontWeight: "900",
-    letterSpacing: -0.7,
-    marginTop: 5,
+    fontVariant: ["tabular-nums"],
   },
   progressMessage: {
     color: C.teal,

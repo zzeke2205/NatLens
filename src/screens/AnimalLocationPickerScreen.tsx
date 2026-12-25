@@ -40,7 +40,7 @@ const C = {
 
 const LOK_KAWI_COORDINATES: [number, number] = [116.06925, 5.84942];
 const ZOO_ZOOM = 15.5;
-const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const MAP_STYLE = "https://tiles.openfreemap.org/s/liberty";
 
 type Coordinate = [number, number];
 type Animal = { id: string; name: string };
@@ -582,16 +582,16 @@ export default function AnimalLocationPickerScreen() {
 
   if (loading || errorMessage) {
     return (
-      <View style={styles.center}>
+      <View style={s.center}>
         <Stack.Screen options={{ headerShown: false }} />
         <StatusBar style="dark" />
         {loading ? (
           <ActivityIndicator size="large" color={C.teal} />
         ) : (
           <>
-            <Text style={styles.error}>{errorMessage}</Text>
-            <Pressable style={[styles.primary, styles.wide]} onPress={leave}>
-              <Text style={styles.primaryText}>Go Back</Text>
+            <Text style={s.error}>{errorMessage}</Text>
+            <Pressable style={[s.primary, s.wide]} onPress={leave}>
+              <Text style={s.primaryText}>Go Back</Text>
             </Pressable>
           </>
         )}
@@ -600,7 +600,7 @@ export default function AnimalLocationPickerScreen() {
   }
 
   return (
-    <View style={styles.container}>
+    <View style={s.container}>
       <Stack.Screen
         options={{
           headerShown: false,
@@ -610,7 +610,7 @@ export default function AnimalLocationPickerScreen() {
       <StatusBar style="dark" />
 
       <MapLibreMap
-        style={styles.map}
+        style={s.map}
         mapStyle={MAP_STYLE}
         onPress={(event: any) => {
           if (saving) return;
@@ -680,7 +680,7 @@ export default function AnimalLocationPickerScreen() {
 
         {pin && (
           <Marker id="selected-animal-location" lngLat={pin}>
-            <View style={styles.marker}>
+            <View style={s.marker}>
               <MaterialCommunityIcons name="paw" size={20} color={C.white} />
             </View>
           </Marker>
@@ -688,19 +688,19 @@ export default function AnimalLocationPickerScreen() {
       </MapLibreMap>
 
       <KeyboardAvoidingView
-        style={styles.overlay}
+        style={s.overlay}
         behavior="padding"
         pointerEvents="box-none"
       >
         <SafeAreaView
-          style={styles.fill}
+          style={s.fill}
           edges={["top", "left", "right", "bottom"]}
           pointerEvents="box-none"
         >
-          <View style={styles.topArea}>
-            <View style={styles.header}>
+          <View style={s.topArea}>
+            <View style={s.header}>
               <Pressable
-                style={styles.back}
+                style={s.back}
                 onPress={requestLeave}
                 accessibilityRole="button"
                 accessibilityLabel="Go back"
@@ -708,37 +708,37 @@ export default function AnimalLocationPickerScreen() {
                 <Ionicons name="chevron-back" size={24} color={C.white} />
               </Pressable>
               <View style={{ flex: 1 }}>
-                <Text style={styles.headerTitle}>Set Exhibit Location</Text>
-                <Text style={styles.headerSubtitle} numberOfLines={1}>
+                <Text style={s.headerTitle}>Set Exhibit Location</Text>
+                <Text style={s.headerSubtitle} numberOfLines={1}>
                   {animalName}
                 </Text>
               </View>
             </View>
             {nearby && (
-              <View style={styles.nearby}>
+              <View style={s.nearby}>
                 <View style={{ flex: 1 }}>
                   {!isAutoName(nearby) && (
-                    <Text style={styles.cardTitle}>{nearby.name}</Text>
+                    <Text style={s.cardTitle}>{nearby.name}</Text>
                   )}
-                  <Text style={styles.nearbyText} numberOfLines={4}>
+                  <Text style={s.nearbyText} numberOfLines={4}>
                     {listNames(nearby.animals)}
                   </Text>
                 </View>
                 <Pressable
-                  style={styles.edit}
+                  style={s.edit}
                   onPress={() => openSheet(nearby)}
                   disabled={saving}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.editText}>Edit</Text>
+                  <Text style={s.editText}>Edit</Text>
                 </Pressable>
                 <Pressable
-                  style={styles.join}
+                  style={s.join}
                   onPress={() => joinExhibit(nearby)}
                   disabled={saving}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.primaryText}>Add here</Text>
+                  <Text style={s.primaryText}>Add here</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => setNearby(null)}
@@ -751,9 +751,9 @@ export default function AnimalLocationPickerScreen() {
             )}
           </View>
 
-          <View style={styles.bottomArea} pointerEvents="box-none">
+          <View style={s.bottomArea} pointerEvents="box-none">
             <Pressable
-              style={styles.roundButton}
+              style={s.roundButton}
               onPress={() => {
                 setShowExhibits(!showExhibits);
                 setNearby(null);
@@ -770,7 +770,7 @@ export default function AnimalLocationPickerScreen() {
               />
             </Pressable>
             <Pressable
-              style={styles.roundButton}
+              style={s.roundButton}
               onPress={() =>
                 cameraRef.current?.easeTo({
                   center: LOK_KAWI_COORDINATES,
@@ -788,20 +788,20 @@ export default function AnimalLocationPickerScreen() {
               />
             </Pressable>
 
-            <View style={styles.card}>
+            <View style={s.card}>
               {move ? (
                 <>
-                  <Text style={styles.cardTitle}>
+                  <Text style={s.cardTitle}>
                     Moving {move.ids.length} of {move.source.animals.length}
                   </Text>
-                  <Text style={styles.cardText} numberOfLines={3}>
+                  <Text style={s.cardText} numberOfLines={3}>
                     {listNames(
                       move.source.animals.filter((a) =>
                         move.ids.includes(a.id),
                       ),
                     )}
                   </Text>
-                  <Text style={styles.cardText}>
+                  <Text style={s.cardText}>
                     {move.into
                       ? `Into ${customName(move.into) || listNames(move.into.animals)}.`
                       : move.coordinate
@@ -810,7 +810,7 @@ export default function AnimalLocationPickerScreen() {
                   </Text>
                   {needsMoveName && (
                     <TextInput
-                      style={styles.input}
+                      style={s.input}
                       value={moveName}
                       onChangeText={setMoveName}
                       placeholder="Exhibit name, e.g. Reptile House"
@@ -820,27 +820,27 @@ export default function AnimalLocationPickerScreen() {
                   )}
                   <Pressable
                     style={[
-                      styles.primary,
-                      (!move.coordinate || saving) && styles.disabled,
+                      s.primary,
+                      (!move.coordinate || saving) && s.disabled,
                     ]}
                     onPress={confirmMove}
                     disabled={!move.coordinate || saving}
                   >
-                    <Text style={styles.primaryText}>
+                    <Text style={s.primaryText}>
                       {saving ? "Please wait..." : "Confirm Move"}
                     </Text>
                   </Pressable>
                   <Pressable
-                    style={styles.remove}
+                    style={s.remove}
                     onPress={cancelMove}
                     disabled={saving}
                   >
-                    <Text style={styles.cardText}>Cancel move</Text>
+                    <Text style={s.cardText}>Cancel move</Text>
                   </Pressable>
                 </>
               ) : (
                 <>
-                  <Text style={styles.cardTitle}>
+                  <Text style={s.cardTitle}>
                     {joining
                       ? "Joining shared exhibit"
                       : moved
@@ -849,7 +849,7 @@ export default function AnimalLocationPickerScreen() {
                           ? customName(own) || "Saved location"
                           : "No location yet"}
                   </Text>
-                  <Text style={styles.cardText} numberOfLines={3}>
+                  <Text style={s.cardText} numberOfLines={3}>
                     {shared
                       ? `Shared with ${listNames(others)}.`
                       : selected
@@ -858,7 +858,7 @@ export default function AnimalLocationPickerScreen() {
                   </Text>
                   {needsJoinName && (
                     <TextInput
-                      style={styles.input}
+                      style={s.input}
                       value={exhibitName}
                       onChangeText={setExhibitName}
                       placeholder="Exhibit name, e.g. Reptile House"
@@ -867,14 +867,11 @@ export default function AnimalLocationPickerScreen() {
                     />
                   )}
                   <Pressable
-                    style={[
-                      styles.primary,
-                      (!dirty || saving) && styles.disabled,
-                    ]}
+                    style={[s.primary, (!dirty || saving) && s.disabled]}
                     onPress={handleSave}
                     disabled={!dirty || saving}
                   >
-                    <Text style={styles.primaryText}>
+                    <Text style={s.primaryText}>
                       {saving
                         ? "Please wait..."
                         : moved && shared
@@ -884,7 +881,7 @@ export default function AnimalLocationPickerScreen() {
                   </Pressable>
                   {own && !joining && (shared || customName(own) !== "") && (
                     <Pressable
-                      style={styles.outline}
+                      style={s.outline}
                       onPress={() => openSheet(own, moved ? [speciesId] : [])}
                       disabled={saving}
                     >
@@ -893,28 +890,26 @@ export default function AnimalLocationPickerScreen() {
                         size={16}
                         color={C.teal}
                       />
-                      <Text style={styles.editText}>Edit Exhibit</Text>
+                      <Text style={s.editText}>Edit Exhibit</Text>
                     </Pressable>
                   )}
                   {joining && (
                     <Pressable
-                      style={styles.remove}
+                      style={s.remove}
                       onPress={cancelJoin}
                       disabled={saving}
                     >
-                      <Text style={styles.cardText}>Cancel joining</Text>
+                      <Text style={s.cardText}>Cancel joining</Text>
                     </Pressable>
                   )}
                   {savedId && !joining && (
                     <Pressable
-                      style={styles.remove}
+                      style={s.remove}
                       onPress={confirmRemove}
                       disabled={saving}
                     >
                       <Ionicons name="trash-outline" size={16} color={C.red} />
-                      <Text style={styles.removeText}>
-                        Remove {animalName} only
-                      </Text>
+                      <Text style={s.removeText}>Remove {animalName} only</Text>
                     </Pressable>
                   )}
                 </>
@@ -926,17 +921,17 @@ export default function AnimalLocationPickerScreen() {
 
       {editing && (
         <KeyboardAvoidingView
-          style={[styles.overlay, styles.sheetOverlay]}
+          style={[s.overlay, s.sheetOverlay]}
           behavior="padding"
         >
           <Pressable
-            style={styles.backdrop}
+            style={s.backdrop}
             onPress={() => !saving && setEditing(null)}
             accessibilityLabel="Close"
           />
-          <SafeAreaView style={styles.sheet} edges={["bottom"]}>
-            <View style={styles.sheetHeader}>
-              <Text style={[styles.cardTitle, styles.flex]}>Edit Exhibit</Text>
+          <SafeAreaView style={s.sheet} edges={["bottom"]}>
+            <View style={s.sheetHeader}>
+              <Text style={[s.cardTitle, s.flex]}>Edit Exhibit</Text>
               <Pressable
                 onPress={() => setEditing(null)}
                 disabled={saving}
@@ -947,14 +942,11 @@ export default function AnimalLocationPickerScreen() {
               </Pressable>
             </View>
 
-            <ScrollView
-              style={styles.sheetBody}
-              keyboardShouldPersistTaps="handled"
-            >
-              <Text style={styles.label}>Name</Text>
-              <View style={styles.nameRow}>
+            <ScrollView style={s.sheetBody} keyboardShouldPersistTaps="handled">
+              <Text style={s.label}>Name</Text>
+              <View style={s.nameRow}>
                 <TextInput
-                  style={[styles.input, styles.nameInput]}
+                  style={[s.input, s.nameInput]}
                   value={sheetName}
                   onChangeText={setSheetName}
                   placeholder="e.g. Reptile House"
@@ -963,11 +955,11 @@ export default function AnimalLocationPickerScreen() {
                 />
                 <Pressable
                   style={[
-                    styles.join,
+                    s.join,
                     (saving ||
                       !sheetName.trim() ||
                       sheetName.trim() === customName(editing)) &&
-                      styles.disabled,
+                      s.disabled,
                   ]}
                   onPress={renameExhibit}
                   disabled={
@@ -976,12 +968,12 @@ export default function AnimalLocationPickerScreen() {
                     sheetName.trim() === customName(editing)
                   }
                 >
-                  <Text style={styles.primaryText}>Rename</Text>
+                  <Text style={s.primaryText}>Rename</Text>
                 </Pressable>
               </View>
 
-              <View style={styles.listHeader}>
-                <Text style={[styles.label, styles.flex]}>
+              <View style={s.listHeader}>
+                <Text style={[s.label, s.flex]}>
                   Animals to move ({checked.length}/{editing.animals.length})
                 </Text>
                 <Pressable
@@ -994,7 +986,7 @@ export default function AnimalLocationPickerScreen() {
                     )
                   }
                 >
-                  <Text style={styles.editText}>
+                  <Text style={s.editText}>
                     {checked.length === editing.animals.length
                       ? "Clear"
                       : "Select all"}
@@ -1007,7 +999,7 @@ export default function AnimalLocationPickerScreen() {
                 return (
                   <Pressable
                     key={animal.id}
-                    style={styles.animalRow}
+                    style={s.animalRow}
                     onPress={() => toggleChecked(animal.id)}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: isChecked }}
@@ -1017,7 +1009,7 @@ export default function AnimalLocationPickerScreen() {
                       size={22}
                       color={isChecked ? C.teal : C.muted}
                     />
-                    <Text style={styles.animalText}>{animal.name}</Text>
+                    <Text style={s.animalText}>{animal.name}</Text>
                   </Pressable>
                 );
               })}
@@ -1025,23 +1017,23 @@ export default function AnimalLocationPickerScreen() {
 
             <Pressable
               style={[
-                styles.primary,
-                (checked.length === 0 || saving) && styles.disabled,
+                s.primary,
+                (checked.length === 0 || saving) && s.disabled,
               ]}
               onPress={startMove}
               disabled={checked.length === 0 || saving}
             >
-              <Text style={styles.primaryText}>
+              <Text style={s.primaryText}>
                 Move Selected ({checked.length})
               </Text>
             </Pressable>
             <Pressable
-              style={styles.remove}
+              style={s.remove}
               onPress={() => confirmDeleteExhibit(editing)}
               disabled={saving}
             >
               <Ionicons name="trash-outline" size={16} color={C.red} />
-              <Text style={styles.removeText}>Delete exhibit</Text>
+              <Text style={s.removeText}>Delete exhibit</Text>
             </Pressable>
           </SafeAreaView>
         </KeyboardAvoidingView>
@@ -1050,26 +1042,20 @@ export default function AnimalLocationPickerScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   container: { flex: 1, backgroundColor: C.pale },
   map: { flex: 1 },
   overlay: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
   fill: { flex: 1, justifyContent: "space-between" },
-  join: {
-    backgroundColor: C.teal,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: C.border,
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 13,
-    color: C.text,
-    marginTop: 10,
-  },
+  flex: { flex: 1 },
+  wide: { alignSelf: "stretch" },
+
+  // ==========================================
+  // LOADING & ERROR STATES
+  // ==========================================
   center: {
     flex: 1,
     justifyContent: "center",
@@ -1079,7 +1065,10 @@ const styles = StyleSheet.create({
     backgroundColor: C.background,
   },
   error: { color: C.red, textAlign: "center", fontSize: 13 },
-  wide: { alignSelf: "stretch" },
+
+  // ==========================================
+  // TOP AREA & HEADER
+  // ==========================================
   topArea: { paddingHorizontal: 14, paddingTop: 8, gap: 8 },
   header: {
     flexDirection: "row",
@@ -1103,6 +1092,10 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     marginTop: 2,
   },
+
+  // ==========================================
+  // NEARBY LOCATION
+  // ==========================================
   nearby: {
     flexDirection: "row",
     alignItems: "center",
@@ -1113,6 +1106,10 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   nearbyText: { flex: 1, color: C.text, fontSize: 12 },
+
+  // ==========================================
+  // BOTTOM AREA & MAP CONTROLS
+  // ==========================================
   bottomArea: { paddingHorizontal: 14, paddingBottom: 12, gap: 10 },
   roundButton: {
     alignSelf: "flex-end",
@@ -1124,6 +1121,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     elevation: 6,
   },
+
+  // ==========================================
+  // MAP MARKERS
+  // ==========================================
   marker: {
     width: 40,
     height: 40,
@@ -1135,6 +1136,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     elevation: 5,
   },
+
+  // ==========================================
+  // INFORMATION CARD
+  // ==========================================
   card: {
     backgroundColor: C.white,
     borderRadius: 20,
@@ -1145,6 +1150,10 @@ const styles = StyleSheet.create({
   },
   cardTitle: { color: C.text, fontSize: 16, fontWeight: "900" },
   cardText: { color: C.muted, fontSize: 12, lineHeight: 18, marginTop: 4 },
+
+  // ==========================================
+  // PRIMARY & OUTLINE BUTTONS
+  // ==========================================
   primary: {
     backgroundColor: C.teal,
     paddingVertical: 13,
@@ -1154,23 +1163,6 @@ const styles = StyleSheet.create({
   },
   primaryText: { color: C.white, fontSize: 13, fontWeight: "800" },
   disabled: { opacity: 0.5 },
-  remove: {
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 6,
-    paddingTop: 14,
-  },
-  removeText: { color: C.red, fontSize: 13, fontWeight: "800" },
-  flex: { flex: 1 },
-  edit: {
-    borderWidth: 1,
-    borderColor: C.teal,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  editText: { color: C.teal, fontSize: 13, fontWeight: "800" },
   outline: {
     flexDirection: "row",
     justifyContent: "center",
@@ -1182,6 +1174,30 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.teal,
   },
+
+  // ==========================================
+  // EDIT & REMOVE ACTIONS
+  // ==========================================
+  edit: {
+    borderWidth: 1,
+    borderColor: C.teal,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  editText: { color: C.teal, fontSize: 13, fontWeight: "800" },
+  remove: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 6,
+    paddingTop: 14,
+  },
+  removeText: { color: C.red, fontSize: 13, fontWeight: "800" },
+
+  // ==========================================
+  // BOTTOM SHEET
+  // ==========================================
   sheetOverlay: { justifyContent: "flex-end", backgroundColor: C.overlay },
   backdrop: { flex: 1, minHeight: 60 },
   sheet: {
@@ -1195,7 +1211,20 @@ const styles = StyleSheet.create({
   },
   sheetHeader: { flexDirection: "row", alignItems: "center", marginBottom: 14 },
   sheetBody: { flexGrow: 0, flexShrink: 1 },
+
+  // ==========================================
+  // FORM FIELDS
+  // ==========================================
   label: { color: C.text, fontSize: 13, fontWeight: "800" },
+  input: {
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 13,
+    color: C.text,
+    marginTop: 10,
+  },
   nameRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1204,6 +1233,10 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   nameInput: { flex: 1, marginTop: 0 },
+
+  // ==========================================
+  // ANIMAL LIST
+  // ==========================================
   listHeader: { flexDirection: "row", alignItems: "center", marginBottom: 4 },
   animalRow: {
     flexDirection: "row",
@@ -1214,4 +1247,14 @@ const styles = StyleSheet.create({
     borderBottomColor: C.border,
   },
   animalText: { flex: 1, color: C.text, fontSize: 14, fontWeight: "600" },
+
+  // ==========================================
+  // JOIN ACTION
+  // ==========================================
+  join: {
+    backgroundColor: C.teal,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
 });

@@ -332,9 +332,9 @@ export default function VisitorManagementScreen() {
   const renderTabContent = () => {
     if (loadingDetails) {
       return (
-        <View style={styles.empty}>
+        <View style={s.empty}>
           <ActivityIndicator size="large" color={C.teal} />
-          <Text style={styles.muted}>Loading visitor activity...</Text>
+          <Text style={s.muted}>Loading visitor activity...</Text>
         </View>
       );
     }
@@ -350,8 +350,8 @@ export default function VisitorManagementScreen() {
       }
 
       return collection.map((item) => (
-        <View key={item.species_id} style={styles.card}>
-          <Text style={styles.itemTitle}>
+        <View key={item.species_id} style={s.card}>
+          <Text style={s.itemTitle}>
             {item.species?.common_name || "Unknown Animal"}
           </Text>
           <Detail
@@ -374,14 +374,14 @@ export default function VisitorManagementScreen() {
 
       return (
         <>
-          <Text style={styles.summary}>
+          <Text style={s.summary}>
             {completedMissions} of {missionProgress.length} completed
           </Text>
 
           {missionProgress.map((mission) => (
-            <View key={mission.id} style={styles.card}>
-              <View style={styles.cardHeader}>
-                <Text style={[styles.itemTitle, styles.flex]}>
+            <View key={mission.id} style={s.card}>
+              <View style={s.cardHeader}>
+                <Text style={[s.itemTitle, s.flex]}>
                   {mission.missions?.title || "Unknown Mission"}
                 </Text>
                 <Badge
@@ -417,9 +417,9 @@ export default function VisitorManagementScreen() {
     }
 
     return redemptions.map((redemption) => (
-      <View key={redemption.id} style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Text style={[styles.itemTitle, styles.flex]}>
+      <View key={redemption.id} style={s.card}>
+        <View style={s.cardHeader}>
+          <Text style={[s.itemTitle, s.flex]}>
             {redemption.rewards?.name || "Unknown Reward"}
           </Text>
           <Badge
@@ -444,22 +444,22 @@ export default function VisitorManagementScreen() {
 
   if (loading || !isStaff) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView style={s.safe}>
         <Stack.Screen options={{ headerShown: false }} />
         <StatusBar style="dark" />
         <Header title="Visitor Management" onBack={goBack} />
 
-        <View style={styles.center}>
+        <View style={s.center}>
           {loading ? (
             <>
               <ActivityIndicator size="large" color={C.teal} />
-              <Text style={styles.muted}>Checking staff access...</Text>
+              <Text style={s.muted}>Checking staff access...</Text>
             </>
           ) : (
             <>
               <Ionicons name="lock-closed-outline" size={40} color={C.muted} />
-              <Text style={styles.emptyTitle}>Access Denied</Text>
-              <Text style={styles.muted}>
+              <Text style={s.emptyTitle}>Access Denied</Text>
+              <Text style={s.muted}>
                 You do not have permission to access visitor management.
               </Text>
             </>
@@ -470,21 +470,21 @@ export default function VisitorManagementScreen() {
   }
 
   return (
-    <View style={styles.flex}>
+    <View style={s.flex}>
       <Stack.Screen
         options={{ headerShown: false, gestureEnabled: !selectedVisitor }}
       />
       <StatusBar style="dark" />
 
       {/* Visitor list. It stays mounted so the scroll position is kept */}
-      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+      <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
         <Header title="Visitor Management" onBack={goBack} />
 
-        <View style={styles.screen}>
-          <View style={styles.searchBox}>
+        <View style={s.screen}>
+          <View style={s.searchBox}>
             <Ionicons name="search-outline" size={19} color={C.muted} />
             <TextInput
-              style={styles.searchInput}
+              style={s.searchInput}
               value={search}
               onChangeText={setSearch}
               placeholder="Search by name or username"
@@ -508,7 +508,7 @@ export default function VisitorManagementScreen() {
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipRow}
+              contentContainerStyle={s.chipRow}
               keyboardShouldPersistTaps="handled"
             >
               {SORT_OPTIONS.map(({ value, label }) => {
@@ -517,14 +517,12 @@ export default function VisitorManagementScreen() {
                 return (
                   <TouchableOpacity
                     key={value}
-                    style={[styles.chip, active && styles.chipActive]}
+                    style={[s.chip, active && s.chipActive]}
                     onPress={() => setSortBy(value)}
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
                   >
-                    <Text
-                      style={[styles.chipText, active && styles.chipTextActive]}
-                    >
+                    <Text style={[s.chipText, active && s.chipTextActive]}>
                       {label}
                     </Text>
                   </TouchableOpacity>
@@ -538,7 +536,7 @@ export default function VisitorManagementScreen() {
             keyExtractor={(visitor) => visitor.id}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
-              styles.list,
+              s.list,
               { paddingBottom: insets.bottom + 24 },
             ]}
             refreshControl={
@@ -550,7 +548,7 @@ export default function VisitorManagementScreen() {
               />
             }
             ListHeaderComponent={
-              <Text style={styles.summary}>
+              <Text style={s.summary}>
                 {filteredVisitors.length} of {visitors.length} visitors
               </Text>
             }
@@ -559,7 +557,7 @@ export default function VisitorManagementScreen() {
             }
             renderItem={({ item }) => (
               <TouchableOpacity
-                style={[styles.card, styles.visitorCard]}
+                style={[s.card, s.visitorCard]}
                 onPress={() => loadVisitorDetails(item)}
                 accessibilityRole="button"
                 accessibilityLabel={`View ${getVisitorName(item)}`}
@@ -569,15 +567,15 @@ export default function VisitorManagementScreen() {
                   imageUrl={looks[item.id]?.avatar}
                 />
 
-                <View style={styles.flex}>
-                  <Text style={styles.visitorName} numberOfLines={1}>
+                <View style={s.flex}>
+                  <Text style={s.visitorName} numberOfLines={1}>
                     {getVisitorName(item)}
                   </Text>
-                  <Text style={styles.muted} numberOfLines={1}>
+                  <Text style={s.muted} numberOfLines={1}>
                     @{item.username || "no-username"} · Joined{" "}
                     {new Date(item.created_at).toLocaleDateString()}
                   </Text>
-                  <Text style={styles.stats}>
+                  <Text style={s.stats}>
                     {item.total_points} points · {item.token_balance} tokens
                   </Text>
                 </View>
@@ -591,33 +589,30 @@ export default function VisitorManagementScreen() {
 
       {/* Visitor details, shown over the list */}
       {selectedVisitor && (
-        <SafeAreaView
-          style={styles.detailScreen}
-          edges={["top", "left", "right"]}
-        >
+        <SafeAreaView style={s.detailScreen} edges={["top", "left", "right"]}>
           <Header title="Visitor Details" onBack={closeDetails} />
 
           <ScrollView
             key={selectedVisitor.id}
-            style={styles.screen}
+            style={s.screen}
             contentContainerStyle={[
-              styles.detailContent,
+              s.detailContent,
               { paddingBottom: insets.bottom + 24 },
             ]}
           >
-            <View style={styles.card}>
-              <View style={styles.profileRow}>
+            <View style={s.card}>
+              <View style={s.profileRow}>
                 <Avatar
                   name={getVisitorName(selectedVisitor)}
                   imageUrl={looks[selectedVisitor.id]?.avatar}
                   frameUrl={looks[selectedVisitor.id]?.frame}
                   large
                 />
-                <View style={styles.flex}>
-                  <Text style={styles.visitorName}>
+                <View style={s.flex}>
+                  <Text style={s.visitorName}>
                     {getVisitorName(selectedVisitor)}
                   </Text>
-                  <Text style={styles.muted}>
+                  <Text style={s.muted}>
                     @{selectedVisitor.username || "no-username"}
                   </Text>
                 </View>
@@ -632,36 +627,36 @@ export default function VisitorManagementScreen() {
                 text={`Registered ${new Date(selectedVisitor.created_at).toLocaleDateString()}`}
               />
 
-              <View style={styles.statsRow}>
-                <View style={styles.statBox}>
-                  <Text style={styles.statNumber}>
+              <View style={s.statsRow}>
+                <View style={s.statBox}>
+                  <Text style={s.statNumber}>
                     {selectedVisitor.total_points}
                   </Text>
-                  <Text style={styles.statLabel}>Total Points</Text>
+                  <Text style={s.statLabel}>Total Points</Text>
                 </View>
-                <View style={styles.statBox}>
-                  <Text style={styles.statNumber}>
+                <View style={s.statBox}>
+                  <Text style={s.statNumber}>
                     {selectedVisitor.token_balance}
                   </Text>
-                  <Text style={styles.statLabel}>Tokens</Text>
+                  <Text style={s.statLabel}>Tokens</Text>
                 </View>
               </View>
             </View>
 
-            <View style={styles.tabs}>
+            <View style={s.tabs}>
               {tabs.map(({ value, label, count }) => {
                 const active = activeTab === value;
 
                 return (
                   <TouchableOpacity
                     key={value}
-                    style={[styles.tab, active && styles.tabActive]}
+                    style={[s.tab, active && s.tabActive]}
                     onPress={() => setActiveTab(value)}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
                   >
                     <Text
-                      style={[styles.tabText, active && styles.tabTextActive]}
+                      style={[s.tabText, active && s.tabTextActive]}
                       numberOfLines={1}
                       adjustsFontSizeToFit
                     >
@@ -683,16 +678,16 @@ export default function VisitorManagementScreen() {
 
 function Header({ title, onBack }: { title: string; onBack: () => void }) {
   return (
-    <View style={styles.header}>
+    <View style={s.header}>
       <TouchableOpacity
-        style={styles.backButton}
+        style={s.backButton}
         onPress={onBack}
         accessibilityRole="button"
         accessibilityLabel="Go back"
       >
         <Ionicons name="chevron-back" size={24} color={C.text} />
       </TouchableOpacity>
-      <Text style={styles.headerTitle} numberOfLines={1}>
+      <Text style={s.headerTitle} numberOfLines={1}>
         {title}
       </Text>
     </View>
@@ -711,19 +706,19 @@ function Avatar({
   large?: boolean;
 }) {
   return (
-    <View style={large ? styles.avatarLargeBox : undefined}>
-      <View style={[styles.avatar, large && styles.avatarLarge]}>
+    <View style={large ? s.avatarLargeBox : undefined}>
+      <View style={[s.avatar, large && s.avatarLarge]}>
         {imageUrl ? (
-          <Image source={{ uri: imageUrl }} style={styles.avatarImage} />
+          <Image source={{ uri: imageUrl }} style={s.avatarImage} />
         ) : (
-          <Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text>
+          <Text style={s.avatarText}>{name.charAt(0).toUpperCase()}</Text>
         )}
       </View>
 
       {frameUrl ? (
         <Image
           source={{ uri: frameUrl }}
-          style={styles.avatarFrame}
+          style={s.avatarFrame}
           resizeMode="contain"
         />
       ) : null}
@@ -741,8 +736,8 @@ function Badge({
   background: string;
 }) {
   return (
-    <View style={[styles.badge, { backgroundColor: background }]}>
-      <Text style={[styles.badgeText, { color }]}>{label}</Text>
+    <View style={[s.badge, { backgroundColor: background }]}>
+      <Text style={[s.badgeText, { color }]}>{label}</Text>
     </View>
   );
 }
@@ -755,9 +750,9 @@ function Detail({
   text: ReactNode;
 }) {
   return (
-    <View style={styles.detailRow}>
+    <View style={s.detailRow}>
       <Ionicons name={icon} size={15} color={C.muted} />
-      <Text style={styles.detail}>{text}</Text>
+      <Text style={s.detail}>{text}</Text>
     </View>
   );
 }
@@ -770,14 +765,17 @@ function Empty({
   text: string;
 }) {
   return (
-    <View style={styles.empty}>
+    <View style={s.empty}>
       <Ionicons name={icon} size={40} color={C.muted} />
-      <Text style={styles.muted}>{text}</Text>
+      <Text style={s.muted}>{text}</Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   flex: { flex: 1 },
   safe: { flex: 1, backgroundColor: C.white },
   screen: { flex: 1, backgroundColor: C.bg },
@@ -790,6 +788,10 @@ const styles = StyleSheet.create({
     backgroundColor: C.bg,
   },
   muted: { color: C.muted, fontSize: 12, lineHeight: 18 },
+
+  // ==========================================
+  // HEADER & NAVIGATION
+  // ==========================================
   header: {
     height: 56,
     flexDirection: "row",
@@ -812,6 +814,10 @@ const styles = StyleSheet.create({
     color: C.text,
     marginLeft: 4,
   },
+
+  // ==========================================
+  // SEARCH & FILTERS
+  // ==========================================
   searchBox: {
     height: 46,
     flexDirection: "row",
@@ -839,6 +845,10 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: C.teal, borderColor: C.teal },
   chipText: { fontSize: 12, fontWeight: "700", color: C.textSoft },
   chipTextActive: { color: C.white },
+
+  // ==========================================
+  // VISITOR LIST & SUMMARY
+  // ==========================================
   list: { padding: 16, paddingTop: 4 },
   summary: {
     color: C.textSoft,
@@ -855,6 +865,17 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   visitorCard: { flexDirection: "row", alignItems: "center", gap: 12 },
+  visitorName: { fontSize: 15, fontWeight: "800", color: C.text },
+  stats: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: C.textSoft,
+    marginTop: 4,
+  },
+
+  // ==========================================
+  // VISITOR AVATAR
+  // ==========================================
   avatar: {
     width: 44,
     height: 44,
@@ -879,13 +900,10 @@ const styles = StyleSheet.create({
     height: 84,
   },
   avatarText: { color: C.teal, fontSize: 18, fontWeight: "800" },
-  visitorName: { fontSize: 15, fontWeight: "800", color: C.text },
-  stats: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: C.textSoft,
-    marginTop: 4,
-  },
+
+  // ==========================================
+  // VISITOR DETAIL SCREEN
+  // ==========================================
   detailScreen: {
     position: "absolute",
     top: 0,
@@ -908,6 +926,10 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   detail: { flex: 1, fontSize: 13, color: C.textSoft },
+
+  // ==========================================
+  // VISITOR STATISTICS
+  // ==========================================
   statsRow: { flexDirection: "row", gap: 10, marginTop: 14 },
   statBox: {
     flex: 1,
@@ -923,6 +945,10 @@ const styles = StyleSheet.create({
     color: C.textSoft,
     marginTop: 2,
   },
+
+  // ==========================================
+  // DETAIL TABS
+  // ==========================================
   tabs: {
     flexDirection: "row",
     padding: 3,
@@ -942,10 +968,18 @@ const styles = StyleSheet.create({
   tabActive: { backgroundColor: C.white },
   tabText: { color: C.textSoft, fontSize: 12, fontWeight: "700" },
   tabTextActive: { color: C.teal, fontWeight: "800" },
+
+  // ==========================================
+  // DETAIL CONTENT & BADGES
+  // ==========================================
   cardHeader: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   itemTitle: { fontSize: 14, fontWeight: "800", color: C.text },
   badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
   badgeText: { fontSize: 10, fontWeight: "800" },
+
+  // ==========================================
+  // EMPTY STATES
+  // ==========================================
   empty: { alignItems: "center", paddingTop: 40, gap: 8 },
   emptyTitle: { fontSize: 16, fontWeight: "800", color: C.text },
 });

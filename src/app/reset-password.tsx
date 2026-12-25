@@ -4,22 +4,22 @@ import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { supabase } from "@/lib/supabase";
 
-const COLORS = {
+const C = {
   primaryTeal: "#34857B",
   textDark: "#1C2B23",
   textSecondary: "#718078",
@@ -182,67 +182,63 @@ export default function ResetPasswordScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={s.safeArea}>
       <StatusBar style="dark" />
 
       <KeyboardAvoidingView
-        style={styles.container}
+        style={s.container}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={s.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.content}>
-            <View style={styles.iconCircle}>
+          <View style={s.content}>
+            <View style={s.iconCircle}>
               <MaterialCommunityIcons
                 name="lock-reset"
                 size={42}
-                color={COLORS.primaryTeal}
+                color={C.primaryTeal}
               />
             </View>
 
-            <Text style={styles.title}>Reset Password</Text>
+            <Text style={s.title}>Reset Password</Text>
 
-            <Text style={styles.subtitle}>
+            <Text style={s.subtitle}>
               Create a new password for your NatLens account.
             </Text>
 
             {checkingLink ? (
-              <View style={styles.statusContainer}>
-                <ActivityIndicator size="large" color={COLORS.primaryTeal} />
-                <Text style={styles.statusText}>
+              <View style={s.statusContainer}>
+                <ActivityIndicator size="large" color={C.primaryTeal} />
+                <Text style={s.statusText}>
                   Verifying your recovery link...
                 </Text>
               </View>
             ) : !recoveryReady ? (
-              <View style={styles.errorContainer}>
-                <Feather
-                  name="alert-circle"
-                  size={34}
-                  color={COLORS.accentRed}
-                />
-                <Text style={styles.errorTitle}>Unable to verify link</Text>
-                <Text style={styles.errorText}>{linkError}</Text>
+              <View style={s.errorContainer}>
+                <Feather name="alert-circle" size={34} color={C.accentRed} />
+                <Text style={s.errorTitle}>Unable to verify link</Text>
+                <Text style={s.errorText}>{linkError}</Text>
               </View>
             ) : (
               <>
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>New Password</Text>
+                <View style={s.inputGroup}>
+                  <Text style={s.inputLabel}>New Password</Text>
 
-                  <View style={styles.inputWrapper}>
+                  <View style={s.inputWrapper}>
                     <MaterialCommunityIcons
                       name="lock-outline"
                       size={23}
-                      color={COLORS.lock}
-                      style={styles.inputIcon}
+                      color={C.lock}
+                      style={s.inputIcon}
                     />
 
                     <TextInput
-                      style={styles.input}
+                      style={s.input}
                       placeholder="Enter new password"
-                      placeholderTextColor={COLORS.placeholder}
+                      placeholderTextColor={C.placeholder}
                       value={password}
                       onChangeText={setPassword}
                       secureTextEntry={!showPassword}
@@ -253,7 +249,7 @@ export default function ResetPasswordScreen() {
 
                     <Pressable
                       onPress={() => setShowPassword((previous) => !previous)}
-                      style={styles.eyeIconContainer}
+                      style={s.eyeIconContainer}
                       accessibilityRole="button"
                       accessibilityLabel={
                         showPassword ? "Hide password" : "Show password"
@@ -262,27 +258,27 @@ export default function ResetPasswordScreen() {
                       <Feather
                         name={showPassword ? "eye-off" : "eye"}
                         size={21}
-                        color={COLORS.textSecondary}
+                        color={C.textSecondary}
                       />
                     </Pressable>
                   </View>
                 </View>
 
-                <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>Confirm New Password</Text>
+                <View style={s.inputGroup}>
+                  <Text style={s.inputLabel}>Confirm New Password</Text>
 
-                  <View style={styles.inputWrapper}>
+                  <View style={s.inputWrapper}>
                     <MaterialCommunityIcons
                       name="lock-outline"
                       size={23}
-                      color={COLORS.lock}
-                      style={styles.inputIcon}
+                      color={C.lock}
+                      style={s.inputIcon}
                     />
 
                     <TextInput
-                      style={styles.input}
+                      style={s.input}
                       placeholder="Re-type new password"
-                      placeholderTextColor={COLORS.placeholder}
+                      placeholderTextColor={C.placeholder}
                       value={confirmPassword}
                       onChangeText={setConfirmPassword}
                       secureTextEntry={!showConfirmPassword}
@@ -295,7 +291,7 @@ export default function ResetPasswordScreen() {
                       onPress={() =>
                         setShowConfirmPassword((previous) => !previous)
                       }
-                      style={styles.eyeIconContainer}
+                      style={s.eyeIconContainer}
                       accessibilityRole="button"
                       accessibilityLabel={
                         showConfirmPassword
@@ -306,38 +302,38 @@ export default function ResetPasswordScreen() {
                       <Feather
                         name={showConfirmPassword ? "eye-off" : "eye"}
                         size={21}
-                        color={COLORS.textSecondary}
+                        color={C.textSecondary}
                       />
                     </Pressable>
                   </View>
                 </View>
 
-                <Text style={styles.helperText}>
+                <Text style={s.helperText}>
                   Your password must contain at least 6 characters.
                 </Text>
 
                 <Pressable
-                  style={[styles.mainButton, loading && styles.disabledButton]}
+                  style={[s.mainButton, loading && s.disabledButton]}
                   onPress={handleUpdatePassword}
                   disabled={loading}
                   accessibilityRole="button"
                 >
                   {loading ? (
-                    <ActivityIndicator color={COLORS.white} />
+                    <ActivityIndicator color={C.white} />
                   ) : (
-                    <Text style={styles.buttonText}>UPDATE PASSWORD</Text>
+                    <Text style={s.buttonText}>UPDATE PASSWORD</Text>
                   )}
                 </Pressable>
               </>
             )}
 
             <Pressable
-              style={styles.backButton}
+              style={s.backButton}
               onPress={() => router.replace("/login")}
               disabled={loading}
             >
-              <Feather name="arrow-left" size={17} color={COLORS.primaryTeal} />
-              <Text style={styles.backButtonText}>Back to Login</Text>
+              <Feather name="arrow-left" size={17} color={C.primaryTeal} />
+              <Text style={s.backButtonText}>Back to Login</Text>
             </Pressable>
           </View>
         </ScrollView>
@@ -346,10 +342,13 @@ export default function ResetPasswordScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
+  // ==========================================
+  // BASE LAYOUT
+  // ==========================================
   safeArea: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: C.background,
   },
   container: {
     flex: 1,
@@ -362,6 +361,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 36,
   },
+
+  // ==========================================
+  // HEADER & ICON
+  // ==========================================
   iconCircle: {
     width: 88,
     height: 88,
@@ -375,36 +378,40 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 32,
     fontWeight: "900",
-    color: COLORS.primaryTeal,
+    color: C.primaryTeal,
     textAlign: "center",
     marginBottom: 10,
   },
   subtitle: {
     fontSize: 16,
     fontWeight: "500",
-    color: COLORS.textSecondary,
+    color: C.textSecondary,
     textAlign: "center",
     lineHeight: 24,
     marginBottom: 36,
   },
+
+  // ==========================================
+  // FORM FIELDS & INPUTS
+  // ==========================================
   inputGroup: {
     marginBottom: 20,
   },
   inputLabel: {
     fontSize: 16,
     fontWeight: "700",
-    color: COLORS.textDark,
+    color: C.textDark,
     marginBottom: 10,
   },
   inputWrapper: {
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: C.border,
     borderRadius: 16,
     height: 54,
     paddingHorizontal: 16,
-    backgroundColor: COLORS.white,
+    backgroundColor: C.white,
   },
   inputIcon: {
     marginRight: 14,
@@ -413,7 +420,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 16,
     fontWeight: "500",
-    color: COLORS.textDark,
+    color: C.textDark,
     height: "100%",
   },
   eyeIconContainer: {
@@ -421,12 +428,16 @@ const styles = StyleSheet.create({
   },
   helperText: {
     fontSize: 13,
-    color: COLORS.textSecondary,
+    color: C.textSecondary,
     marginTop: -8,
     marginBottom: 24,
   },
+
+  // ==========================================
+  // PRIMARY BUTTON
+  // ==========================================
   mainButton: {
-    backgroundColor: COLORS.primaryTeal,
+    backgroundColor: C.primaryTeal,
     borderRadius: 16,
     height: 54,
     justifyContent: "center",
@@ -434,7 +445,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   buttonText: {
-    color: COLORS.white,
+    color: C.white,
     fontSize: 16,
     fontWeight: "800",
     letterSpacing: 0.5,
@@ -442,6 +453,10 @@ const styles = StyleSheet.create({
   disabledButton: {
     opacity: 0.7,
   },
+
+  // ==========================================
+  // BACK BUTTON
+  // ==========================================
   backButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -450,10 +465,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   backButtonText: {
-    color: COLORS.primaryTeal,
+    color: C.primaryTeal,
     fontSize: 15,
     fontWeight: "700",
   },
+
+  // ==========================================
+  // LOADING & STATUS
+  // ==========================================
   statusContainer: {
     alignItems: "center",
     paddingVertical: 40,
@@ -461,8 +480,12 @@ const styles = StyleSheet.create({
   statusText: {
     marginTop: 16,
     fontSize: 15,
-    color: COLORS.textSecondary,
+    color: C.textSecondary,
   },
+
+  // ==========================================
+  // ERROR STATE
+  // ==========================================
   errorContainer: {
     alignItems: "center",
     paddingVertical: 20,
@@ -470,13 +493,13 @@ const styles = StyleSheet.create({
   errorTitle: {
     fontSize: 20,
     fontWeight: "800",
-    color: COLORS.textDark,
+    color: C.textDark,
     marginTop: 16,
     marginBottom: 8,
   },
   errorText: {
     fontSize: 14,
-    color: COLORS.textSecondary,
+    color: C.textSecondary,
     textAlign: "center",
     lineHeight: 22,
     marginBottom: 20,

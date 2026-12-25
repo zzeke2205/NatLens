@@ -90,11 +90,11 @@ function InputBox({
   });
 
   return (
-    <View style={styles.inputGroup}>
+    <View style={s.inputGroup}>
       <Animated.View
         style={{ transform: [{ translateX: invalid ? shake : 0 }] }}
       >
-        <Animated.View style={[styles.inputWrapper, { borderColor }]}>
+        <Animated.View style={[s.inputWrapper, { borderColor }]}>
           {children}
 
           {status === "checking" && (
@@ -105,7 +105,7 @@ function InputBox({
               name={invalid ? "alert-circle" : "check-circle"}
               size={19}
               color={invalid ? C.errorRed : C.teal}
-              style={styles.statusIcon}
+              style={s.statusIcon}
             />
           )}
 
@@ -115,7 +115,7 @@ function InputBox({
         {!!message && (
           <FadeIn key={message}>
             <Text
-              style={[styles.message, invalid && styles.errorMessage]}
+              style={[s.message, invalid && s.errorMessage]}
               accessibilityLiveRegion="polite"
             >
               {message}
@@ -132,13 +132,13 @@ function Requirement({ met, label }: { met: boolean; label: string }) {
 
   return (
     <FadeIn key={String(met)}>
-      <View style={styles.requirement}>
+      <View style={s.requirement}>
         <Feather
           name={met ? "check-circle" : "circle"}
           size={15}
           color={color}
         />
-        <Text style={[styles.requirementText, { color }]}>{label}</Text>
+        <Text style={[s.requirementText, { color }]}>{label}</Text>
       </View>
     </FadeIn>
   );
@@ -156,7 +156,7 @@ function EyeToggle({
   return (
     <Pressable
       onPress={onPress}
-      style={styles.eyeButton}
+      style={s.eyeButton}
       accessibilityRole="button"
       accessibilityLabel={`${visible ? "Hide" : "Show"} ${label}`}
     >
@@ -530,10 +530,10 @@ export default function EditProfileScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
-        <View style={styles.center}>
+      <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
+        <View style={s.center}>
           <ActivityIndicator size="large" color={C.teal} />
-          <Text style={styles.loadingText}>Loading account settings...</Text>
+          <Text style={s.loadingText}>Loading account settings...</Text>
         </View>
       </SafeAreaView>
     );
@@ -545,51 +545,48 @@ export default function EditProfileScreen() {
       name="lock-outline"
       size={23}
       color={C.lock}
-      style={styles.inputIcon}
+      style={s.inputIcon}
     />
   );
 
   return (
-    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
-      <View style={styles.page}>
+    <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
+      <View style={s.page}>
         {/* Header */}
-        <View style={styles.header}>
+        <View style={s.header}>
           <Pressable
-            style={({ pressed }) => [
-              styles.backButton,
-              pressed && styles.pressedButton,
-            ]}
+            style={({ pressed }) => [s.backButton, pressed && s.pressedButton]}
             onPress={() => router.back()}
             accessibilityRole="button"
-            accessibilityLabel="Back to Profile"
+            accessibilityLabel="Back"
           >
             <Feather name="chevron-left" size={18} color={C.teal} />
-            <Text style={styles.backButtonText}>Back to Profile</Text>
+            <Text style={s.backButtonText}>Back</Text>
           </Pressable>
 
-          <Text style={styles.heading}>Account Settings</Text>
-          <Text style={styles.subtitle}>
+          <Text style={s.heading}>Account Settings</Text>
+          <Text style={s.subtitle}>
             Manage your profile information and account password.
           </Text>
         </View>
 
         <KeyboardAvoidingView
-          style={styles.keyboardArea}
+          style={s.keyboardArea}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <ScrollView
-            contentContainerStyle={styles.content}
+            contentContainerStyle={s.content}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
             {/* Profile Information */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Profile Information</Text>
-              <Text style={styles.sectionDescription}>
+            <View style={s.section}>
+              <Text style={s.sectionTitle}>Profile Information</Text>
+              <Text style={s.sectionDescription}>
                 Update your display name and username.
               </Text>
 
-              <Text style={styles.label}>Display Name</Text>
+              <Text style={s.label}>Display Name</Text>
               <InputBox
                 focused={focused === "displayName"}
                 status={displayNameError ? "invalid" : "default"}
@@ -600,10 +597,10 @@ export default function EditProfileScreen() {
                   name="user"
                   size={22}
                   color={C.placeholder}
-                  style={styles.inputIcon}
+                  style={s.inputIcon}
                 />
                 <TextInput
-                  style={styles.input}
+                  style={s.input}
                   value={displayName}
                   onChangeText={setDisplayName}
                   onFocus={() => setFocused("displayName")}
@@ -616,7 +613,7 @@ export default function EditProfileScreen() {
                 />
               </InputBox>
 
-              <Text style={styles.label}>Username</Text>
+              <Text style={s.label}>Username</Text>
               <InputBox
                 focused={focused === "username"}
                 status={usernameStatus}
@@ -627,10 +624,10 @@ export default function EditProfileScreen() {
                   name="at-sign"
                   size={22}
                   color={C.placeholder}
-                  style={styles.inputIcon}
+                  style={s.inputIcon}
                 />
                 <TextInput
-                  style={styles.input}
+                  style={s.input}
                   value={username}
                   onChangeText={setUsername}
                   onFocus={() => setFocused("username")}
@@ -646,9 +643,9 @@ export default function EditProfileScreen() {
 
               <Pressable
                 style={({ pressed }) => [
-                  styles.saveButton,
-                  (busy || !canSaveProfile) && styles.disabledButton,
-                  pressed && styles.pressedButton,
+                  s.saveButton,
+                  (busy || !canSaveProfile) && s.disabledButton,
+                  pressed && s.pressedButton,
                 ]}
                 onPress={handleSaveProfile}
                 disabled={busy || !canSaveProfile}
@@ -657,21 +654,19 @@ export default function EditProfileScreen() {
                 {savingProfile ? (
                   <ActivityIndicator color={C.white} />
                 ) : (
-                  <Text style={styles.saveButtonText}>
-                    Save Profile Changes
-                  </Text>
+                  <Text style={s.saveButtonText}>Save Profile Changes</Text>
                 )}
               </Pressable>
             </View>
 
             {/* Change Password */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Change Password</Text>
-              <Text style={styles.sectionDescription}>
+            <View style={s.section}>
+              <Text style={s.sectionTitle}>Change Password</Text>
+              <Text style={s.sectionDescription}>
                 Verify your current password before choosing a new one.
               </Text>
 
-              <Text style={styles.label}>Current Password</Text>
+              <Text style={s.label}>Current Password</Text>
               <InputBox
                 focused={focused === "current"}
                 status={currentError ? "invalid" : "default"}
@@ -687,7 +682,7 @@ export default function EditProfileScreen() {
               >
                 {lockIcon}
                 <TextInput
-                  style={styles.input}
+                  style={s.input}
                   value={currentPassword}
                   onChangeText={setCurrentPassword}
                   onFocus={() => setFocused("current")}
@@ -702,7 +697,7 @@ export default function EditProfileScreen() {
                 />
               </InputBox>
 
-              <Text style={styles.label}>New Password</Text>
+              <Text style={s.label}>New Password</Text>
               <InputBox
                 focused={focused === "new"}
                 status={
@@ -720,7 +715,7 @@ export default function EditProfileScreen() {
               >
                 {lockIcon}
                 <TextInput
-                  style={styles.input}
+                  style={s.input}
                   value={newPassword}
                   onChangeText={setNewPassword}
                   onFocus={() => setFocused("new")}
@@ -735,7 +730,7 @@ export default function EditProfileScreen() {
                 />
               </InputBox>
 
-              <View style={styles.checklist}>
+              <View style={s.checklist}>
                 <Requirement met={hasLength} label="At least 8 characters" />
                 <Requirement met={hasNumber} label="At least 1 number" />
                 <Requirement
@@ -744,7 +739,7 @@ export default function EditProfileScreen() {
                 />
               </View>
 
-              <Text style={styles.label}>Confirm New Password</Text>
+              <Text style={s.label}>Confirm New Password</Text>
               <InputBox
                 focused={focused === "confirm"}
                 status={
@@ -766,7 +761,7 @@ export default function EditProfileScreen() {
               >
                 {lockIcon}
                 <TextInput
-                  style={styles.input}
+                  style={s.input}
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
                   onFocus={() => setFocused("confirm")}
@@ -785,9 +780,9 @@ export default function EditProfileScreen() {
 
               <Pressable
                 style={({ pressed }) => [
-                  styles.saveButton,
-                  (busy || !canChangePassword) && styles.disabledButton,
-                  pressed && styles.pressedButton,
+                  s.saveButton,
+                  (busy || !canChangePassword) && s.disabledButton,
+                  pressed && s.pressedButton,
                 ]}
                 onPress={handleChangePassword}
                 disabled={busy || !canChangePassword}
@@ -796,7 +791,7 @@ export default function EditProfileScreen() {
                 {savingPassword ? (
                   <ActivityIndicator color={C.white} />
                 ) : (
-                  <Text style={styles.saveButtonText}>Update Password</Text>
+                  <Text style={s.saveButtonText}>Update Password</Text>
                 )}
               </Pressable>
             </View>
@@ -807,7 +802,7 @@ export default function EditProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
   // ==========================================
   // LAYOUT
   // ==========================================
