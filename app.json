@@ -6,6 +6,9 @@
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "natlens",
+    "ios": {
+      "bundleIdentifier": "com.zzeke.natlens"
+    },
     "userInterfaceStyle": "light",
     "android": {
       "adaptiveIcon": {
